@@ -6,6 +6,15 @@ import { NOISE } from './glsl.js';
 
 /** Shared uniforms so every seabed ripples in step and dims at night. */
 export const seabed = { time: { value: 0 }, sun: { value: 1 } };
+/* Rock photographed on the Lighthouse Rock image, made into a seamless tile */
+let rockTex = null;
+function rockTexture() {
+  if (!rockTex) {
+    rockTex = new THREE.TextureLoader().load('clips/tex-rock.jpg');
+    rockTex.wrapS = rockTex.wrapT = THREE.RepeatWrapping; rockTex.colorSpace = THREE.NoColorSpace; rockTex.anisotropy = 8;
+  }
+  return rockTex;
+}
 
 /** Seeded random numbers so each island is built the same way on every visit. */
 export function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
@@ -58,14 +67,15 @@ export function heightFn(opts) {
 
 /** Adds fine ground detail (grain, mottling, rock strata, bumpy normals), caustics on the seabed,
     and a darker wet band at the waterline. */
-function addSeabedShader(material) {
+function addSeabedShader(material, rocky) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = seabed.time; shader.uniforms.uSun = seabed.sun;
+    shader.uniforms.tRock = { value: rockTexture() }; shader.uniforms.uRocky = { value: rocky ? 1 : 0 };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNrm;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNrm; uniform float uTime, uSun;\n' + NOISE)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNrm; uniform float uTime, uSun, uRocky; uniform sampler2D tRock;\n' + NOISE)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float slopeW = 1. - vWNrm.y;
         float land = smoothstep(.3, 1.2, vWPos.y);
@@ -75,18 +85,35 @@ function addSeabedShader(material) {
         // rock: horizontal strata and cracks
         float strata = .78 + .3 * vnoise(vec2(vWPos.y * 2.6 + mott * 2., (vWPos.x + vWPos.z) * .08));
         diffuseColor.rgb *= mix(1., strata * (.85 + fine * .3), rockW);
+        // photographed rock, projected from three sides so cliffs and ledges both get it
+        {
+          vec3 bw = pow(abs(vWNrm), vec3(4.)); bw /= dot(bw, vec3(1.));
+          vec3 rt = texture2D(tRock, vWPos.zy * .09).rgb * bw.x + texture2D(tRock, vWPos.xz * .09).rgb * bw.y + texture2D(tRock, vWPos.xy * .09).rgb * bw.z;
+          vec3 rt2 = texture2D(tRock, vWPos.xz * .023 + .37).rgb;
+          rt = pow(rt * .65 + rt2 * .35, vec3(2.2)) * 1.25;
+          float rw = clamp(max(rockW * 1.4, uRocky * smoothstep(.6, 1.6, vWPos.y)), 0., 1.);
+          diffuseColor.rgb = mix(diffuseColor.rgb, rt, rw);
+        }
         // wet sand just above the waterline, and darker sand where waves wash
-        diffuseColor.rgb *= 1. - .25 * smoothstep(.7, .05, vWPos.y) * smoothstep(-.6, .05, vWPos.y);`)
+        diffuseColor.rgb *= 1. - .25 * smoothstep(.7, .05, vWPos.y) * smoothstep(-.6, .05, vWPos.y);
+        // sand ripples on the lagoon floor, combed by the swell (as in the filmed shallows)
+        float sub = smoothstep(.1, -1., vWPos.y) * smoothstep(-18., -4., vWPos.y);
+        float ripW = fbm3(vWPos.xz * .07) * 9.;
+        float rip = sin(vWPos.x * .5 + vWPos.z * .85 + ripW + fbm3(vWPos.xz * .4) * 1.5);
+        diffuseColor.rgb *= mix(1., .84 + smoothstep(-.3, 1., rip) * .26, sub);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           float e = .15, b0 = fbm3(vWPos.xz * 1.6);
           vec2 gr = vec2(fbm3(vWPos.xz * 1.6 + vec2(e, 0.)) - b0, fbm3(vWPos.xz * 1.6 + vec2(0., e)) - b0) / e;
           float amt = mix(.12, .5, smoothstep(.3, 1.2, vWPos.y)) * (1. + smoothstep(.32, .55, 1. - vWNrm.y));
           normal = normalize(normal - (viewMatrix * vec4(gr.x, 0., gr.y, 0.)).xyz * amt * .35);
+          float sub2 = smoothstep(.1, -1., vWPos.y) * smoothstep(-18., -4., vWPos.y);
+          float rc = cos(vWPos.x * .5 + vWPos.z * .85 + fbm3(vWPos.xz * .07) * 9. + fbm3(vWPos.xz * .4) * 1.5);
+          normal = normalize(normal - (viewMatrix * vec4(.5 * rc, 0., .85 * rc, 0.)).xyz * .28 * sub2);
         }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float under = smoothstep(0.2, -1.2, vWPos.y) * smoothstep(-14., -3., vWPos.y);
-        totalEmissiveRadiance += vec3(.9, 1., .85) * caustic(vWPos.xz * .35, uTime) * under * .55 * uSun * diffuseColor.rgb;`);
+        totalEmissiveRadiance += vec3(.9, 1., .85) * caustic(vWPos.xz * .35, uTime) * under * .8 * uSun * diffuseColor.rgb;`);
   };
 }
 
@@ -128,7 +155,7 @@ export function terrain(h, extent, opts = {}) {
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
-  addSeabedShader(mat);
+  addSeabedShader(mat, opts.rocky);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true; mesh.castShadow = true;
   return mesh;
@@ -298,11 +325,20 @@ export function bushes(spots, rand, tint) {
 }
 
 /** Weathered boulders, instanced. */
+let boulderMap = null;
 export function boulders(spots, rand) {
-  const geo = new THREE.DodecahedronGeometry(1, 1), p = geo.attributes.position;
-  for (let i = 0; i < p.count; i++) { const k = 0.8 + hash(p.getX(i) * 5, p.getY(i) * 5, p.getZ(i)) * 0.4; p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.7, p.getZ(i) * k); }
+  const geo = new THREE.IcosahedronGeometry(1, 4), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const k = 0.78 + fbm(x * 1.7 + z * 0.6, y * 1.7 - z, 9, 3) * 0.5 + (hash(Math.round(x * 4), Math.round(y * 4), Math.round(z * 4)) - 0.5) * 0.08;
+    p.setXYZ(i, x * k, y * k * 0.72, z * k);
+  }
   geo.computeVertexNormals();
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0x7d746a, roughness: 0.95 }), Math.max(1, spots.length));
+  if (!boulderMap) { // the photographed rock, as an ordinary colour texture
+    boulderMap = new THREE.TextureLoader().load('clips/tex-rock.jpg');
+    boulderMap.wrapS = boulderMap.wrapT = THREE.RepeatWrapping; boulderMap.repeat.set(2, 1); boulderMap.colorSpace = THREE.SRGBColorSpace;
+  }
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ map: boulderMap, color: 0xcfc6ba, roughness: 0.95 }), Math.max(1, spots.length));
   const m = new THREE.Matrix4(), q = new THREE.Quaternion();
   spots.forEach(([x, y, z], i) => {
     const s = 0.6 + rand() * 1.6;

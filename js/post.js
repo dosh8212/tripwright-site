@@ -13,7 +13,7 @@ function pass(fragmentShader, uniforms) {
 /** Creates the post-processing chain. Call render(renderer, drawScene) each frame. */
 export function createPost(renderer, mobile) {
   const opts = { type: THREE.HalfFloatType, depthBuffer: false };
-  const hdr = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: mobile ? 0 : 4 });
+  const hdr = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: mobile ? 2 : 4 });
   const bright = new THREE.WebGLRenderTarget(4, 4, opts);  // 1/4 size: the brightest parts
   const blurA = new THREE.WebGLRenderTarget(4, 4, opts), blurB = new THREE.WebGLRenderTarget(4, 4, opts);
   const wideA = new THREE.WebGLRenderTarget(4, 4, opts), wideB = new THREE.WebGLRenderTarget(4, 4, opts); // 1/8 size

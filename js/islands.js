@@ -19,12 +19,12 @@ function nature(g, h, extent, seed, opts = {}) {
   const rand = rng(seed);
   g.add(terrain(h, extent, { seed, rocky: opts.rocky }));
   const palms = scatter(h, extent, opts.palms ?? 16, rand, (y, s) => y > 1.4 && y < 6 && s < 0.45);
-  const grove = palmGrove(palms, rand);
+  const grove = palmGrove(palms, rand); grove.userData.role = 'palms';
   g.add(grove);
   const jungle = scatter(h, extent, Math.round((opts.bushes ?? 180) * 2), rand, (y, s) => y > 2.4 && s < 1.7);
-  if (jungle.length) g.add(bushes(jungle, rand, opts.tint));
+  if (jungle.length) { const b = bushes(jungle, rand, opts.tint); b.userData.role = 'bushes'; g.add(b); }
   const rocks = scatter(h, extent, opts.rocks ?? 10, rand, (y) => y > -0.6 && y < 1.4);
-  if (rocks.length) g.add(boulders(rocks, rand));
+  if (rocks.length) { const b = boulders(rocks, rand); b.userData.role = 'boulders'; g.add(b); }
   return grove;
 }
 
@@ -108,7 +108,7 @@ function snapshotKey() {
   const archGeo = new THREE.TorusGeometry(6, 2, 14, 28, Math.PI), ap = archGeo.attributes.position;
   for (let i = 0; i < ap.count; i++) { const k = 0.85 + Math.sin(ap.getX(i) * 1.7 + ap.getY(i) * 2.3) * 0.12; ap.setXYZ(i, ap.getX(i) * (1 + (k - 1) * 0.3), ap.getY(i), ap.getZ(i) * k); }
   archGeo.computeVertexNormals();
-  const arch = new THREE.Mesh(archGeo, mat(0x8a7f72, { roughness: 0.95 })); arch.position.set(-14, h(-14, 6) - 1, 6); arch.rotation.y = 0.7;
+  const arch = new THREE.Mesh(archGeo, mat(0x8a7f72, { roughness: 0.95 })); arch.position.set(-14, h(-14, 6) - 1, 6); arch.rotation.y = 0.7; arch.userData.role = 'arch';
   g.add(shadows(arch));
   const frame = new THREE.Group();
   const card = new THREE.Mesh(new THREE.BoxGeometry(7, 8.2, 0.3), mat(0xfffaf0, { roughness: 0.5 }));
@@ -117,7 +117,7 @@ function snapshotKey() {
   const hillA = new THREE.Mesh(new THREE.CircleGeometry(2.6, 3), mat(0x2f6a2a)); hillA.position.set(-0.8, -0.6, 0.18); hillA.rotation.z = Math.PI / 2;
   frame.add(card, photo, sun, hillA);
   frame.position.set(12, h(12, 10) + 4, 10); frame.rotation.set(0, -0.5, 0.1);
-  g.add(shadows(frame));
+  frame.userData.role = 'prop'; g.add(shadows(frame));
   const fy = frame.position.y;
   g.tick = (t) => { frame.position.y = fy + Math.sin(t * 1.3) * 0.3; sway(grove, t); };
   return g;
@@ -137,13 +137,13 @@ function twinIsles() {
     const pts = []; for (let i = 0; i <= 12; i++) { const x = -10 + i * (20 / 12); pts.push(new THREE.Vector3(x, 6.4 + Math.cos((x / 10) * Math.PI / 2) * -1.6, z)); }
     planks.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.06, 4), mat(0xb08a5a)));
   });
-  g.add(shadows(planks));
+  planks.userData.role = 'bridge'; g.add(shadows(planks));
   const pin = new THREE.Group();
   const head = new THREE.Mesh(new THREE.SphereGeometry(2, 32, 20), mat(C.coral, { roughness: 0.3 }));
   const point = new THREE.Mesh(new THREE.ConeGeometry(1.6, 3.4, 32), mat(C.coral, { roughness: 0.3 }));
   point.rotation.x = Math.PI; point.position.y = -2.4;
   const dot = new THREE.Mesh(new THREE.SphereGeometry(0.8, 20, 14), mat(0xffffff)); dot.position.z = 1.5;
-  pin.add(head, point, dot); pin.position.set(-19, h(-19, 0) + 9, 0); g.add(shadows(pin));
+  pin.add(head, point, dot); pin.position.set(-19, h(-19, 0) + 9, 0); pin.userData.role = 'prop'; g.add(shadows(pin));
   const py = pin.position.y;
   g.tick = (t) => { pin.position.y = py + Math.sin(t * 2) * 0.8; pin.rotation.y = t * 0.8; sway(grove, t); };
   return g;
@@ -155,11 +155,11 @@ function harborIsle() {
   const h = heightFn({ seed: 53, blobs: [{ x: 0, z: -4, r: 25 }], peaks: [{ x: -4, z: -10, r: 18, h: 12 }] });
   const grove = nature(g, h, 46, 53, { palms: 14, bushes: 160 });
   const spots = [[-8, 10, C.cream, C.coral], [-2, 12, 0xd9ecf2, C.ink], [5, 11, 0xf7c9a9, 0x2f6a2a], [10, 7, 0xfff0c8, C.coral]];
-  const houses = spots.map(([x, z, w, r]) => { const hs = house(3, w, r); hs.position.set(x, h(x, z) - 0.2, z); hs.rotation.y = -x * 0.04; g.add(hs); return hs; });
-  const jetty = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 18), mat(C.wood)); jetty.position.set(14, 1.1, 24); jetty.rotation.y = -0.5; g.add(shadows(jetty));
+  const houses = spots.map(([x, z, w, r]) => { const hs = house(3, w, r); hs.position.set(x, h(x, z) - 0.2, z); hs.rotation.y = -x * 0.04; hs.userData.role = 'house'; g.add(hs); return hs; });
+  const jetty = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 18), mat(C.wood)); jetty.position.set(14, 1.1, 24); jetty.rotation.y = -0.5; jetty.userData.role = 'jetty'; g.add(shadows(jetty));
   const boats = [boat(2.2, 0xffffff), boat(1.8, C.coral), boat(1.6, C.amber)];
   boats[0].position.set(22, 0, 26); boats[1].position.set(10, 0, 34); boats[2].position.set(28, 0, 14);
-  boats.forEach((b, i) => { b.rotation.y = i * 1.3; g.add(b); });
+  boats.forEach((b, i) => { b.rotation.y = i * 1.3; b.userData.role = 'boat'; g.add(b); });
   g.tick = (t, night) => {
     boats.forEach((b, i) => { b.rotation.z = Math.sin(t * 1.3 + i) * 0.07; b.rotation.x = Math.sin(t * 0.9 + i) * 0.04; b.position.y = Math.sin(t * 1.4 + i * 2) * 0.35 - 0.1; });
     houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 2; });
@@ -173,7 +173,7 @@ function lighthouseRock() {
   const g = new THREE.Group();
   const h = heightFn({ seed: 67, blobs: [{ x: 0, z: 0, r: 17 }], peaks: [{ x: 0, z: 0, r: 15, h: 12 }], rough: 2.2 });
   nature(g, h, 36, 67, { rocky: true, palms: 0, bushes: 20, rocks: 18, tint: 0xa9b894 });
-  const tower = new THREE.Group(); tower.position.y = h(0, 0) - 0.6;
+  const tower = new THREE.Group(); tower.position.y = h(0, 0) - 0.6; tower.userData.role = 'tower';
   for (let i = 0; i < 5; i++) {
     const r0 = 2.6 - i * 0.25, r1 = 2.6 - (i + 1) * 0.25;
     const s = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 2.4, 32), mat(i % 2 ? C.coral : C.cream, { roughness: 0.6 }));
@@ -184,7 +184,7 @@ function lighthouseRock() {
   lamp.position.y = 13.4; tower.add(lamp);
   const cap = new THREE.Mesh(new THREE.ConeGeometry(1.9, 2, 32), mat(C.coral, { roughness: 0.5 })); cap.position.y = 15.4; tower.add(cap);
   shadows(tower); lamp.castShadow = false;
-  const beam = new THREE.Group(); beam.position.y = 13.4; tower.add(beam);
+  const beam = new THREE.Group(); beam.position.y = 13.4; beam.userData.keep = true; tower.add(beam);
   // Beam: bright at the lamp, fading out along its length
   const beamMat = new THREE.ShaderMaterial({
     uniforms: { strength: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
@@ -213,12 +213,12 @@ function homePort() {
   const colors = [[C.cream, C.coral], [0xd9ecf2, C.ink], [0xf7c9a9, 0x2f6a2a], [0xfff0c8, C.coral], [0xe5f3ea, C.ink], [0xffe0d0, 0x2f6a2a]];
   const houses = colors.map(([w, r], i) => {
     const a = -0.95 + i * 0.38, x = Math.sin(a) * 17, z = Math.cos(a) * 17 - 2;
-    const hs = house(3 + (i % 2), w, r); hs.position.set(x, h(x, z) - 0.2, z); hs.rotation.y = a; g.add(hs); return hs;
+    const hs = house(3 + (i % 2), w, r); hs.position.set(x, h(x, z) - 0.2, z); hs.rotation.y = a; hs.userData.role = 'house'; g.add(hs); return hs;
   });
-  const dock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 24), mat(C.wood)); dock.position.set(0, 1.7, 30); g.add(shadows(dock));
-  for (let i = 0; i < 6; i++) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 4.6, 8), mat(0x6d4a2f)); post.position.set(i % 2 ? 1.4 : -1.4, -0.4, 20 + i * 4); g.add(shadows(post)); }
+  const dock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 24), mat(C.wood)); dock.position.set(0, 1.7, 30); dock.userData.keep = true; g.add(shadows(dock));
+  for (let i = 0; i < 6; i++) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 4.6, 8), mat(0x6d4a2f)); post.position.set(i % 2 ? 1.4 : -1.4, -0.4, 20 + i * 4); post.userData.keep = true; g.add(shadows(post)); }
   g.userData.perch = new THREE.Vector3(1.4, 1.9, 40); // top of the last dock post, where the gull lands
-  const b = boat(2.4, C.coral); b.position.set(-7, 0, 33); g.add(b);
+  const b = boat(2.4, C.coral); b.position.set(-7, 0, 33); b.userData.role = 'boat'; g.add(b);
   g.tick = (t, night) => {
     b.rotation.z = Math.sin(t * 1.3) * 0.07; b.position.y = Math.sin(t * 1.4) * 0.35 - 0.1;
     houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 2; });

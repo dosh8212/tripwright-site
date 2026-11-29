@@ -6,6 +6,8 @@ import { islandBuilders } from './islands.js';
 import { makeOcean } from './ocean.js';
 import { seabed } from './terrain.js';
 import { createPost } from './post.js';
+import { createFilmGull } from './film-gull.js';
+import { dressIslands } from './scanned.js';
 
 /* Sky for each stop: zenith, horizon, sun colour, sun height (radians), night amount. */
 const SKIES = [
@@ -102,9 +104,9 @@ function makeRoute() {
   ISLANDS.forEach((c, i) => {
     const toward = new THREE.Vector3().subVectors(c, prev).setY(0).normalize();
     const side = new THREE.Vector3(-toward.z, 0, toward.x).multiplyScalar(i % 2 ? 1 : -1);
-    const arrive = c.clone().addScaledVector(toward, -ORBIT_R).addScaledVector(side, ORBIT_R * 0.5).setY(28);
-    const pass = c.clone().addScaledVector(side, ORBIT_R).setY(21);
-    const leave = c.clone().addScaledVector(toward, ORBIT_R * 0.8).addScaledVector(side, ORBIT_R * 0.6).setY(25);
+    const arrive = c.clone().addScaledVector(toward, -ORBIT_R).addScaledVector(side, ORBIT_R * 0.5).setY(11);
+    const pass = c.clone().addScaledVector(side, ORBIT_R).setY(7);
+    const leave = c.clone().addScaledVector(toward, ORBIT_R * 0.8).addScaledVector(side, ORBIT_R * 0.6).setY(10);
     marks.push({ arrive: pts.length, leave: pts.length + 2 });
     pts.push(arrive, pass, leave);
     prev = leave;
@@ -155,6 +157,19 @@ export function createWorld(canvas) {
   islands.forEach((g) => g.updateMatrixWorld(true));
   const perch = islands[6].localToWorld(islands[6].userData.perch.clone()).add(new THREE.Vector3(0, 1.15, 0));
   const LAND_FROM = 7.4;
+  // The filmed gull (cut out of the AI video) flies in place of the 3D one once its clips load.
+  // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
+  const filmGull = createFilmGull(); scene.add(filmGull.group);
+  // Filmed islands standing in for 3D ones (so far: the Isle of Plans, from the clip)
+  dressIslands(islands);
+  //
+  const perchTop = perch.clone().add(new THREE.Vector3(0, -1.15, 0));
+  const gullTint = new THREE.Color();
+  let filmed = false;
+  function useFilmed(on) {
+    filmed = on;
+    bird.traverse((m) => { if (m.isMesh) { m.material.colorWrite = !on; m.material.depthWrite = !on; } });
+  }
 
   const state = { time: 0, camPos: new THREE.Vector3(-30, 140, 190), look: new THREE.Vector3(0, 90, 0), roll: 0, lastTan: new THREE.Vector3(0, 0, -1), frameX: 0, frameY: 0 };
   const sunCol = new THREE.Color(), horCol = new THREE.Color(), topCol = new THREE.Color();
@@ -228,17 +243,24 @@ export function createWorld(canvas) {
     bird.rotateX(-0.55 * legs * (1 - fold)); // flare: nose up, wings braking, just before touchdown
     const cruise = THREE.MathUtils.clamp(0.35 + tan.y * 2.5 + (film < 1 ? 0.3 : 0), 0.08, 1);
     bird.flap(dt, THREE.MathUtils.lerp(cruise, 1, legs), legs, fold);
+    if (!filmed && filmGull.ready) useFilmed(true);
+    filmGull.group.visible = filmed;
+    if (filmed) {
+      gullTint.copy(sun.color).multiplyScalar(sun.intensity * 0.3)
+        .add(tmpA.copy(hemi.color).multiplyScalar(hemi.intensity * 0.42)).add(tmpB.setRGB(0.55, 0.65, 1).multiplyScalar(moon.intensity * 0.2));
+      gullTint.multiplyScalar(1 - night * 0.5);
+    }
 
     // Camera: behind and above the bird; while circling an island, swing out so the island is in shot.
     const local = film - Math.floor(film);
     const near = film >= 7 ? THREE.MathUtils.smoothstep(film - 7, 0, 0.3)
       : film >= 1 ? Math.sin(Math.PI * Math.min(local / 0.55, 1)) : 0;
     const island = film >= 1 ? ISLANDS[Math.min(Math.floor(film), 7) - 1] : null;
-    const back = film < 1 ? 26 : 22, up = film < 1 ? 7 : 8;
+    const back = film < 1 ? 26 : 22, up = film < 1 ? 7 : 3.5;
     const want = pos.clone().addScaledVector(tan, -back).add(new THREE.Vector3(0, up, 0));
     if (island) {
       const out = new THREE.Vector3().subVectors(pos, island).setY(0).normalize();
-      want.addScaledVector(out, 18 * near).add(new THREE.Vector3(0, 8 * near, 0));
+      want.addScaledVector(out, 18 * near).add(new THREE.Vector3(0, 1.5 * near, 0));
     }
     const lookAt = pos.clone().addScaledVector(tan, 10);
     if (film < 1) lookAt.y += 8 * (1 - film);
@@ -251,7 +273,7 @@ export function createWorld(canvas) {
       want.lerp(orbit, Math.min(1, facing * 1.6));
       lookAt.lerp(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), facing);
     }
-    if (island) lookAt.lerp(island.clone().setY(6), 0.62 * near);
+    if (island) lookAt.lerp(island.clone().setY(4), 0.85 * near);
     if (land > 0) { // end on the gull on its post, with the town behind
       const side = new THREE.Vector3(-seaward.z, 0, seaward.x);
       want.lerp(pos.clone().addScaledVector(seaward, 9).addScaledVector(side, 4).add(new THREE.Vector3(0, 2.2, 0)), land);
@@ -262,12 +284,13 @@ export function createWorld(canvas) {
     state.look.lerp(lookAt, k);
     camera.position.copy(state.camPos);
     camera.lookAt(state.look);
+    if (filmed) filmGull.update(film, dt, camera, bird.position, perchTop, state.roll, gullTint);
 
     islands.forEach((g) => g.tick && g.tick(state.time, night));
     clouds.group.children.forEach((c, i) => { c.material.opacity = c.userData.base * (i < 70 ? THREE.MathUtils.clamp(1.4 - film * 1.2, 0, 1) : 1); });
     // Pass 1: everything except sea, sky and clouds into a texture; pass 2: the full scene
     ocean.mesh.position.set(camera.position.x, 0, camera.position.z);
-    ocean.mesh.visible = false; sky.mesh.visible = false; clouds.group.visible = false; stars.visible = false;
+    ocean.mesh.visible = false; sky.mesh.visible = false; clouds.group.visible = false; stars.visible = false; filmGull.group.visible = false;
     // No haze under water (the sea adds its own), so push the fog away for this pass
     const fogNear = scene.fog.near, fogFar = scene.fog.far;
     scene.fog.near = 1e6; scene.fog.far = 2e6;
@@ -275,7 +298,7 @@ export function createWorld(canvas) {
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     scene.fog.near = fogNear; scene.fog.far = fogFar;
-    ocean.mesh.visible = true; sky.mesh.visible = true; clouds.group.visible = true; stars.visible = true;
+    ocean.mesh.visible = true; sky.mesh.visible = true; clouds.group.visible = true; stars.visible = true; filmGull.group.visible = filmed;
     renderer.setRenderTarget(post.target);
     renderer.render(scene, camera);
     // Where the sun sits on screen, for the light shafts

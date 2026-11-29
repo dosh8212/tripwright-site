@@ -1,0 +1,165 @@
+// Real scanned models (palms, ferns, coastal rock, houses, lighthouse, stilt hut, rope bridge, boat)
+// dressing the islands in place of the hand-made shapes. Each model is converted to a small .glb;
+// repeated ones (palms, ferns, rocks) are drawn as instances so dozens cost about as much as one.
+import * as THREE from '../vendor/three.module.min.js';
+import { GLTFLoader } from '../vendor/addons/GLTFLoader.js';
+
+const FILES = { palm: 'models/palm.glb', fern: 'models/fern.glb', rock: 'models/rock.glb', house: 'models/house.glb',
+  lighthouse: 'models/lighthouse.glb', hut: 'models/hut.glb', bridge: 'models/bridge.glb', boat: 'models/boat.glb' };
+
+/* What each island gets: palms, ferns and shore rocks scattered over its ground (counts) */
+const DRESS = [
+  { palms: 20, ferns: 260, rocks: 8, flat: 0.45 },   // Isle of Plans
+  { palms: 22, ferns: 150, rocks: 4, flat: 0.8 },    // Inbox Atoll
+  { palms: 10, ferns: 240, rocks: 12, outcrop: true, flat: 0.6 }, // Snapshot Key
+  { palms: 18, ferns: 160, rocks: 8, flat: 0.7 },    // Twin Isles
+  { palms: 8, ferns: 180, rocks: 8, flat: 0.6 },     // Harbor Isle
+  { palms: 0, ferns: 30, rocks: 22, islet: true, flat: 1 }, // Lighthouse Rock
+  { palms: 20, ferns: 220, rocks: 8, flat: 0.55 },   // Home Port
+];
+
+function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
+
+/** Every mesh in a loaded model, with its transform relative to the model's root. */
+function parts(root) {
+  const out = []; root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    // Some scans ship without normals (three would draw them faceted): give them smooth ones
+    if (!o.geometry.attributes.normal) { o.geometry.computeVertexNormals(); }
+    const m = o.material;
+    (Array.isArray(m) ? m : [m]).forEach((mm) => {
+      if (mm.map) { mm.map.anisotropy = 8; }
+      mm.flatShading = false; mm.needsUpdate = true;
+      if (mm.alphaTest > 0) { mm.side = THREE.DoubleSide; mm.alphaToCoverage = true; }
+    });
+    out.push({ geometry: o.geometry, material: m, matrix: o.matrixWorld.clone() });
+  });
+  return out;
+}
+
+/** Draws one model many times: one instanced mesh per part. matrices are island-local. */
+function instances(model, matrices) {
+  const group = new THREE.Group();
+  if (!matrices.length) return group;
+  const tmp = new THREE.Matrix4();
+  model.parts.forEach((p) => {
+    const im = new THREE.InstancedMesh(p.geometry, p.material, matrices.length);
+    matrices.forEach((m, i) => im.setMatrixAt(i, tmp.multiplyMatrices(m, p.matrix)));
+    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    group.add(im);
+  });
+  return group;
+}
+
+/** A single copy of a model, scaled so its height is `height`, sitting on its base. */
+function copy(model, height) {
+  const o = model.scene.clone(true);
+  const s = height / model.size.y; o.scale.setScalar(s);
+  o.position.y = -model.min.y * s;
+  o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+  const wrap = new THREE.Group(); wrap.add(o); return wrap;
+}
+
+/** Hides the hand-made meshes inside obj (except ones marked keep) and puts the model in their place. */
+function swapInside(obj, wrap, counterScale = true) {
+  obj.traverse((m) => { if (m.isMesh && !m.userData.keep && !isKept(m)) m.visible = false; });
+  if (counterScale) wrap.scale.divideScalar(obj.scale.x || 1);
+  obj.add(wrap);
+}
+function isKept(m) { for (let o = m; o; o = o.parent) if (o.userData.keep) return true; return false; }
+
+/** Loads the models, then dresses every island. Resolves when done. */
+export async function dressIslands(islands) {
+  const loader = new GLTFLoader();
+  const models = {};
+  await Promise.all(Object.entries(FILES).map(([k, url]) => new Promise((res) => loader.load(url, (g) => {
+    const box = new THREE.Box3().setFromObject(g.scene);
+    // The coastal rock scan is dark wet stone; lift it to read as sunlit rock in this brighter scene
+    if (k === 'rock') g.scene.traverse((o) => { if (o.isMesh) o.material.color.setScalar(5); });
+    models[k] = { scene: g.scene, parts: parts(g.scene), size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
+    res();
+  }, undefined, () => res()))));
+  if (!models.palm || !models.rock) return false;
+
+  const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0);
+  islands.forEach((g, idx) => {
+    const cfg = DRESS[idx], rand = rng(101 + idx * 37);
+    const ground = g.children[0];
+    // Lower, gentler islands like the ones in the photos: squash the land above the waterline
+    if (cfg.flat < 1) {
+      const gp = ground.geometry.attributes.position;
+      for (let i = 0; i < gp.count; i++) { const y = gp.getY(i); if (y > 0.6) gp.setY(i, 0.6 + (y - 0.6) * cfg.flat); }
+      gp.needsUpdate = true; ground.geometry.computeVertexNormals(); ground.geometry.computeBoundingSphere(); ground.geometry.computeBoundingBox();
+    }
+    g.updateMatrixWorld(true);
+    /** Ground height and slope at an island-local point (null off the island). */
+    const probe = (x, z) => {
+      ray.set(g.localToWorld(new THREE.Vector3(x, 80, z)), down);
+      const hit = ray.intersectObject(ground, false)[0];
+      if (!hit) return null;
+      const y = g.worldToLocal(hit.point.clone()).y;
+      return { y, flat: hit.face ? hit.face.normal.y : 1 };
+    };
+    // Home Port: keep the dock and the view of the gull on its post clear of plants
+    const perch = g.userData.perch;
+    const clear = (x, z, r) => perch && Math.hypot(x - perch.x, z - perch.z) < r;
+    const scatter = (n, test, tries = 60, keepOut = 0) => {
+      const out = [];
+      for (let i = 0; i < n * tries && out.length < n; i++) {
+        const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 46, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (keepOut && clear(x, z, keepOut)) continue;
+        const p = probe(x, z); if (p && test(p.y, p.flat)) out.push([x, p.y, z]);
+      }
+      return out;
+    };
+    const M = (x, y, z, s, sy = s, rx = 0, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, rand() * Math.PI * 2, rz)), new THREE.Vector3(s, sy, s));
+
+    // Retire the hand-made vegetation and boulders
+    g.children.forEach((c) => { if (['palms', 'bushes', 'boulders', 'arch', 'prop'].includes(c.userData.role)) c.visible = false; });
+    if (g.userData.fronds) g.userData.fronds = null;
+
+    // Palms (each model is a small group of date palms with plants at their feet)
+    const palmH = models.palm.size.y;
+    g.add(instances(models.palm, scatter(cfg.palms, (y, f) => y > 1.3 && y < 7 && f > 0.8, 60, 22).map(([x, y, z]) => M(x, y - 0.3, z, (11 + rand() * 5) / palmH))));
+    // Ferns carpeting the ground
+    if (models.fern) g.add(instances(models.fern, scatter(cfg.ferns, (y, f) => y > 1.1 && f > 0.5, 60, 12).map(([x, y, z]) => M(x, y - 0.15, z, 3.5 + rand() * 3.5))));
+    // Coastal rock shelves along the shore
+    g.add(instances(models.rock, scatter(cfg.rocks, (y) => y > -0.8 && y < 1.6).map(([x, y, z]) => M(x, y - 0.5, z, 1.2 + rand() * 1.4, 1.3 + rand() * 1.6, (rand() - 0.5) * 0.3, (rand() - 0.5) * 0.3))));
+    // Lighthouse Rock: stacked rock shelves build up the islet around the tower
+    if (cfg.islet) {
+      g.add(instances(models.rock, scatter(16, (y) => y > 0.5).map(([x, y, z]) => M(x, y - 1.2, z, 2.2 + rand() * 1.8, 2.5 + rand() * 3, (rand() - 0.5) * 0.6, (rand() - 0.5) * 0.6))));
+    }
+    // Snapshot Key: a big rocky outcrop where the hand-made arch stood
+    if (cfg.outcrop) {
+      const arch = g.children.find((c) => c.userData.role === 'arch');
+      if (arch) {
+        const { x, z } = arch.position, list = [];
+        for (let i = 0; i < 6; i++) list.push(M(x + (rand() - 0.5) * 8, arch.position.y - 1 + i * 0.9, z + (rand() - 0.5) * 8, 2.2 + rand() * 1.2, 3 + rand() * 3, (rand() - 0.5) * 0.9, (rand() - 0.5) * 0.9));
+        g.add(instances(models.rock, list));
+      }
+    }
+    // Houses, boats, jetty, bridge and lighthouse: the scanned model takes each hand-made one's place
+    g.traverse((o) => {
+      const role = o.userData.role;
+      if (role === 'house' && models.house) {
+        const w = copy(models.house, 5.5); w.rotation.y = rand() * 0.3; swapInside(o, w);
+        const p = probe(o.position.x, o.position.z); if (p) o.position.y = p.y - 0.3; // sit on the lowered ground
+      }
+      if (role === 'boat' && models.boat) { const w = copy(models.boat, 1.6); w.rotation.y = Math.PI / 2; w.position.y = -0.55; swapInside(o, w); }
+      if (role === 'jetty' && models.hut) { o.visible = false; const w = copy(models.hut, 8.5); w.position.copy(o.position).setY(-1.2); w.rotation.y = o.rotation.y; g.add(w); }
+      if (role === 'tower' && models.lighthouse) { const w = copy(models.lighthouse, 19); w.position.y = -1; swapInside(o, w); }
+    });
+    const planks = g.children.find((c) => c.userData.role === 'bridge');
+    if (planks && models.bridge) {
+      const box = new THREE.Box3(); planks.children.forEach((c) => { if (c.position.lengthSq()) box.expandByPoint(c.position); });
+      const len = box.max.x - box.min.x + 2;
+      planks.visible = false;
+      const w = copy(models.bridge, 2.4); const k = len / (models.bridge.size.x * w.children[0].scale.x);
+      w.scale.set(k, 1, 1); w.position.set((box.min.x + box.max.x) / 2, box.max.y - 1.6, 0);
+      g.add(w);
+    }
+  });
+  return true;
+}
