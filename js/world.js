@@ -164,6 +164,11 @@ export function createWorld(canvas) {
   dressIslands(islands); // scanned palms, rocks and buildings, loaded nearest-first
   const floaters = [], tmpV = new THREE.Vector3();
   islands.forEach((g) => g.traverse((o) => { if (o.userData.role === 'boat') floaters.push({ o, base: -0.1 }); }));
+  // Final shot: Home Port seen from the sea side of its boat, dock and houses behind
+  const boatW = islands[6].localToWorld(new THREE.Vector3(-7, 0.6, 33));
+  const finOut = new THREE.Vector3().subVectors(boatW, ISLANDS[6]).setY(0).normalize();
+  const finCam = boatW.clone().addScaledVector(finOut, 22).addScaledVector(new THREE.Vector3(-finOut.z, 0, finOut.x), 7).add(new THREE.Vector3(0, 5, 0));
+  const finLook = boatW.clone().lerp(ISLANDS[6], 0.4).setY(3.5);
   const perchTop = perch.clone().add(new THREE.Vector3(0, -1.15, 0));
   const gullTint = new THREE.Color();
   let filmed = false;
@@ -228,7 +233,7 @@ export function createWorld(canvas) {
 
     const S = THREE.MathUtils.smoothstep;
     const land = 0, legs = 0, fold = 0; // no landing: at the end the gull flies off into the distance
-    const away = S(film, LAND_FROM, 7.99);
+    const away = S(film, LAND_FROM, 7.99), fin = S(film, 7.55, 7.95);
     const u = routeParam(Math.min(film, LAND_FROM));
     const pos = route.curve.getPoint(u);
     const tan = route.curve.getTangent(Math.min(u + 0.0005, 1)).normalize();
@@ -282,7 +287,9 @@ export function createWorld(canvas) {
       lookAt.lerp(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), facing);
     }
     if (island) lookAt.lerp(island.clone().setY(4), 0.85 * near);
-    if (away > 0) lookAt.lerp(pos, 0.75 * S(away, 0, 0.25)); // follow it with the eyes, not the camera
+    if (away > 0) lookAt.lerp(pos, 0.75 * S(away, 0, 0.25) * (1 - fin)); // follow it with the eyes first
+    // Then the camera settles on Home Port with its boat and dock, the gull long gone
+    want.lerp(finCam, fin); lookAt.lerp(finLook, fin);
     const k = 1 - Math.pow(0.0015, dt);
     state.camPos.lerp(want, k);
     state.look.lerp(lookAt, k);
