@@ -12,10 +12,20 @@ const GLSL_WAVES = WAVES.map(([x, z, l, q]) => {
   return `w(p, vec2(${(x / len).toFixed(4)}, ${(z / len).toFixed(4)}), ${l.toFixed(1)}, ${q.toFixed(3)}, D, N, H);`;
 }).join('\n        ');
 
+/* Sheltered water: within CALM_R of each island the swell drops to CALM_MIN of its open-sea height, as
+   in a lagoon or harbour, so docks, boats and beaches sit above the waves instead of under them. */
+export const CALM_R = 58, CALM_MIN = 0.3;
 const WAVE_FN = /* glsl */ `
 uniform float time;
+uniform vec2 calmAt[7];
+float gAmp; // how much of the open-sea swell reaches this spot (set by calm())
+void calm(vec2 p){
+  gAmp = 1.;
+  for (int i = 0; i < 7; i++) gAmp = min(gAmp, mix(${CALM_MIN.toFixed(2)}, 1., smoothstep(${(CALM_R * 0.9).toFixed(1)}, ${(CALM_R * 2.2).toFixed(1)}, distance(p, calmAt[i]))));
+}
 // Adds one Gerstner wave: horizontal displacement D, normal terms N, height H.
 void w(vec2 p, vec2 dir, float L, float q, inout vec3 D, inout vec3 N, inout float H){
+  q *= gAmp;
   float k = 6.28318 / L, c = sqrt(9.8 / k), a = q / k;
   float f = k * (dot(dir, p) - c * time * .9);
   float cf = cos(f), sf = sin(f);
@@ -47,6 +57,18 @@ function radialGrid(radius, rings, segs) {
   return g;
 }
 
+/** The sea's height at a world point and time, the same swell the shader draws (for things that float). */
+export function waveHeight(x, z, t, calmAt) {
+  let amp = 1;
+  calmAt.forEach((c) => { const d = Math.hypot(x - c.x, z - c.y); amp = Math.min(amp, THREE.MathUtils.lerp(CALM_MIN, 1, THREE.MathUtils.smoothstep(d, CALM_R * 0.9, CALM_R * 2.2))); });
+  let h = 0;
+  WAVES.slice(0, 4).forEach(([dx, dz, L, q]) => {
+    const len = Math.hypot(dx, dz), k = 6.28318 / L, c = Math.sqrt(9.8 / k);
+    h += (q * amp / k) * Math.sin(k * ((dx / len) * x + (dz / len) * z - c * t * 0.9));
+  });
+  return h;
+}
+
 /** Creates the ocean. Call setScene(colorTex, depthTex, w, h) each frame before drawing it. */
 export function makeOcean(mobile) {
   const uniforms = {
@@ -55,6 +77,7 @@ export function makeOcean(mobile) {
     fogCol: { value: new THREE.Color() }, fogNear: { value: 260 }, fogFar: { value: 1500 },
     tScene: { value: null }, tDepth: { value: null }, res: { value: new THREE.Vector2(1, 1) },
     camNear: { value: 1 }, camFar: { value: 6000 },
+    calmAt: { value: Array.from({ length: 7 }, () => new THREE.Vector2(1e5, 1e5)) },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms, side: THREE.DoubleSide,
@@ -64,6 +87,7 @@ export function makeOcean(mobile) {
         vec3 wp = (modelMatrix * vec4(position, 1.)).xyz;
         vec2 p = wp.xz;
         vec3 D = vec3(0.), N = vec3(0.); float H = 0.;
+        calm(p);
         ${GLSL_WAVES.split('\n').slice(0, 4).join('\n')}
         vBase = p;
         wp += D;
@@ -89,6 +113,7 @@ export function makeOcean(mobile) {
         // Swell normal, computed per pixel so short waves stay crisp
         vec3 D = vec3(0.), N = vec3(0.); float H = 0.;
         vec2 p = vBase;
+        calm(p);
         ${GLSL_WAVES}
         vec3 n = normalize(vec3(-N.x, 1. - N.y, -N.z));
         // Fine ripples from two drifting layers of noise, fading with distance

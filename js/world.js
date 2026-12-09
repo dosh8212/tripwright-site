@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { createBird } from './bird.js';
 import { islandBuilders } from './islands.js';
-import { makeOcean } from './ocean.js';
+import { makeOcean, waveHeight } from './ocean.js';
 import { seabed } from './terrain.js';
 import { createPost } from './post.js';
 import { createFilmGull } from './film-gull.js';
@@ -135,6 +135,7 @@ export function createWorld(canvas) {
 
   const sky = makeSky(); scene.add(sky.mesh);
   const ocean = makeOcean(mobile); scene.add(ocean.mesh);
+  ocean.uniforms.calmAt.value.forEach((v, i) => v.set(ISLANDS[i].x, ISLANDS[i].z)); // sheltered water round each island
   const stars = makeStars(); scene.add(stars);
   const clouds = makeClouds(); scene.add(clouds.group);
 
@@ -160,9 +161,9 @@ export function createWorld(canvas) {
   // The filmed gull (cut out of the AI video) flies in place of the 3D one once its clips load.
   // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
   const filmGull = createFilmGull(); scene.add(filmGull.group);
-  // Filmed islands standing in for 3D ones (so far: the Isle of Plans, from the clip)
-  dressIslands(islands);
-  //
+  dressIslands(islands); // scanned palms, rocks and buildings, loaded nearest-first
+  const floaters = [], tmpV = new THREE.Vector3();
+  islands.forEach((g) => g.traverse((o) => { if (o.userData.role === 'boat') floaters.push({ o, base: -0.1 }); }));
   const perchTop = perch.clone().add(new THREE.Vector3(0, -1.15, 0));
   const gullTint = new THREE.Color();
   let filmed = false;
@@ -170,6 +171,10 @@ export function createWorld(canvas) {
     filmed = on;
     bird.traverse((m) => { if (m.isMesh) { m.material.colorWrite = !on; m.material.depthWrite = !on; } });
   }
+  // The modelled bird only steps in if the filmed one can't load; until its clip arrives the gull just
+  // isn't drawn yet (it fades in), rather than a cartoon bird popping into a real one.
+  bird.traverse((m) => { if (m.isMesh) { m.material.colorWrite = false; m.material.depthWrite = false; } });
+  let birdFallback = false;
 
   const state = { time: 0, camPos: new THREE.Vector3(-30, 140, 190), look: new THREE.Vector3(0, 90, 0), roll: 0, lastTan: new THREE.Vector3(0, 0, -1), frameX: 0, frameY: 0 };
   const sunCol = new THREE.Color(), horCol = new THREE.Color(), topCol = new THREE.Color();
@@ -244,6 +249,7 @@ export function createWorld(canvas) {
     const cruise = THREE.MathUtils.clamp(0.35 + tan.y * 2.5 + (film < 1 ? 0.3 : 0), 0.08, 1);
     bird.flap(dt, THREE.MathUtils.lerp(cruise, 1, legs), legs, fold);
     if (!filmed && filmGull.ready) useFilmed(true);
+    if (!filmed && !birdFallback && filmGull.failed) { birdFallback = true; useFilmed(false); }
     filmGull.group.visible = filmed;
     if (filmed) {
       gullTint.copy(sun.color).multiplyScalar(sun.intensity * 0.3)
@@ -276,7 +282,7 @@ export function createWorld(canvas) {
     if (island) lookAt.lerp(island.clone().setY(4), 0.85 * near);
     if (land > 0) { // end on the gull on its post, with the town behind
       const side = new THREE.Vector3(-seaward.z, 0, seaward.x);
-      want.lerp(pos.clone().addScaledVector(seaward, 9).addScaledVector(side, 4).add(new THREE.Vector3(0, 2.2, 0)), land);
+      want.lerp(pos.clone().addScaledVector(seaward, 7.5).addScaledVector(side, 3.3).add(new THREE.Vector3(0, 1.9, 0)), land);
       lookAt.lerp(pos.clone().lerp(ISLANDS[6].clone().setY(4), 0.12), land);
     }
     const k = 1 - Math.pow(0.0015, dt);
@@ -284,9 +290,18 @@ export function createWorld(canvas) {
     state.look.lerp(lookAt, k);
     camera.position.copy(state.camPos);
     camera.lookAt(state.look);
-    if (filmed) filmGull.update(film, dt, camera, bird.position, perchTop, state.roll, gullTint);
+    if (filmed) filmGull.update(film, dt, camera, bird.position, perchTop, state.roll, gullTint, scene.fog.color);
 
     islands.forEach((g) => g.tick && g.tick(state.time, night));
+    // Boats ride the swell: each one rises and falls with the water under it, rocking a little
+    floaters.forEach(({ o, base }) => {
+      o.getWorldPosition(tmpV);
+      const t = state.time, calm = ocean.uniforms.calmAt.value;
+      const h = waveHeight(tmpV.x, tmpV.z, t, calm);
+      const ahead = waveHeight(tmpV.x + 1.2, tmpV.z, t, calm), side = waveHeight(tmpV.x, tmpV.z + 1.2, t, calm);
+      o.position.y = base + h;
+      o.rotation.set(Math.atan2(side - h, 1.2) * 0.8, o.rotation.y, -Math.atan2(ahead - h, 1.2) * 0.8);
+    });
     clouds.group.children.forEach((c, i) => { c.material.opacity = c.userData.base * (i < 70 ? THREE.MathUtils.clamp(1.4 - film * 1.2, 0, 1) : 1); });
     // Pass 1: everything except sea, sky and clouds into a texture; pass 2: the full scene
     ocean.mesh.position.set(camera.position.x, 0, camera.position.z);

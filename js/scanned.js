@@ -69,21 +69,35 @@ function swapInside(obj, wrap, counterScale = true) {
 }
 function isKept(m) { for (let o = m; o; o = o.parent) if (o.userData.keep) return true; return false; }
 
-/** Loads the models, then dresses every island. Resolves when done. */
+/* Loading order: the plants and rocks every island needs first, then the buildings. Two at a time,
+   so on a slow connection the first island is dressed early instead of everything arriving at once. */
+const NATURE = ['palm', 'rock', 'fern'], BUILDINGS = ['house', 'boat', 'lighthouse', 'bridge', 'hut'];
+
+/** Loads models two at a time. Resolves with { name: model } for the ones that loaded. */
+function loadAll(loader, names, models) {
+  const queue = names.slice();
+  const next = () => new Promise((res) => {
+    const k = queue.shift(); if (!k) { res(); return; }
+    loader.load(FILES[k], (g) => {
+      const box = new THREE.Box3().setFromObject(g.scene);
+      // The coastal rock scan is dark wet stone; lift it to read as sunlit rock in this brighter scene
+      if (k === 'rock') g.scene.traverse((o) => { if (o.isMesh) o.material.color.setScalar(5); });
+      models[k] = { scene: g.scene, parts: parts(g.scene), size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
+      res(next());
+    }, undefined, () => res(next()));
+  });
+  return Promise.all([next(), next()]);
+}
+
+/** Loads the models and dresses every island: plants and rocks as soon as they arrive, buildings after. */
 export async function dressIslands(islands) {
   const loader = new GLTFLoader();
   const models = {};
-  await Promise.all(Object.entries(FILES).map(([k, url]) => new Promise((res) => loader.load(url, (g) => {
-    const box = new THREE.Box3().setFromObject(g.scene);
-    // The coastal rock scan is dark wet stone; lift it to read as sunlit rock in this brighter scene
-    if (k === 'rock') g.scene.traverse((o) => { if (o.isMesh) o.material.color.setScalar(5); });
-    models[k] = { scene: g.scene, parts: parts(g.scene), size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
-    res();
-  }, undefined, () => res()))));
+  await loadAll(loader, NATURE, models);
   if (!models.palm || !models.rock) return false;
 
-  const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0);
-  islands.forEach((g, idx) => {
+  const buildings = loadAll(loader, BUILDINGS, models); // downloads while the plants are placed
+  const tools = islands.map((g, idx) => {
     const cfg = DRESS[idx], rand = rng(101 + idx * 37);
     const ground = g.children[0];
     // Lower, gentler islands like the ones in the photos: squash the land above the waterline
@@ -92,14 +106,17 @@ export async function dressIslands(islands) {
       for (let i = 0; i < gp.count; i++) { const y = gp.getY(i); if (y > 0.6) gp.setY(i, 0.6 + (y - 0.6) * cfg.flat); }
       gp.needsUpdate = true; ground.geometry.computeVertexNormals(); ground.geometry.computeBoundingSphere(); ground.geometry.computeBoundingBox();
     }
-    g.updateMatrixWorld(true);
-    /** Ground height and slope at an island-local point (null off the island). */
+    /** Ground height and slope at an island-local point (null off the island). The ground is a regular
+        grid, so this reads it directly (a raycast per plant took seconds on a phone). */
+    const { width: W, widthSegments: SEG } = ground.geometry.parameters;
+    const gp = ground.geometry.attributes.position, gn = ground.geometry.attributes.normal, cell = W / SEG;
     const probe = (x, z) => {
-      ray.set(g.localToWorld(new THREE.Vector3(x, 80, z)), down);
-      const hit = ray.intersectObject(ground, false)[0];
-      if (!hit) return null;
-      const y = g.worldToLocal(hit.point.clone()).y;
-      return { y, flat: hit.face ? hit.face.normal.y : 1 };
+      const fx = (x + W / 2) / cell, fz = (z + W / 2) / cell;
+      const ix = Math.floor(fx), iz = Math.floor(fz);
+      if (ix < 0 || iz < 0 || ix >= SEG || iz >= SEG) return null;
+      const tx = fx - ix, tz = fz - iz, at = (a, b) => (iz + b) * (SEG + 1) + ix + a;
+      const y = (gp.getY(at(0, 0)) * (1 - tx) + gp.getY(at(1, 0)) * tx) * (1 - tz) + (gp.getY(at(0, 1)) * (1 - tx) + gp.getY(at(1, 1)) * tx) * tz;
+      return { y, flat: gn.getY(at(Math.round(tx), Math.round(tz))) };
     };
     // Home Port: keep the dock and the view of the gull on its post clear of plants
     const perch = g.userData.perch;
@@ -140,12 +157,19 @@ export async function dressIslands(islands) {
         g.add(instances(models.rock, list));
       }
     }
+    // Until the scanned houses arrive, keep the hand-made ones standing on the lowered ground
+    g.children.forEach((c) => { if (c.userData.role === 'house') { const p = probe(c.position.x, c.position.z); if (p) c.position.y = p.y - 0.3; } });
+    return { probe, rand };
+  });
+
+  await buildings;
+  islands.forEach((g, idx) => {
+    const { probe, rand } = tools[idx];
     // Houses, boats, jetty, bridge and lighthouse: the scanned model takes each hand-made one's place
     g.traverse((o) => {
       const role = o.userData.role;
       if (role === 'house' && models.house) {
         const w = copy(models.house, 5.5); w.rotation.y = rand() * 0.3; swapInside(o, w);
-        const p = probe(o.position.x, o.position.z); if (p) o.position.y = p.y - 0.3; // sit on the lowered ground
       }
       if (role === 'boat' && models.boat) { const w = copy(models.boat, 1.6); w.rotation.y = Math.PI / 2; w.position.y = -0.55; swapInside(o, w); }
       if (role === 'jetty' && models.hut) { o.visible = false; const w = copy(models.hut, 8.5); w.position.copy(o.position).setY(-1.2); w.rotation.y = o.rotation.y; g.add(w); }
