@@ -2,16 +2,20 @@
 
 Landing page, privacy policy, terms and support for the TripWright app, served with GitHub Pages:
 
-- https://dosh8212.github.io/tripwright-site/ (landing page; the support section is `#support`, the store's Support URL)
-- https://dosh8212.github.io/tripwright-site/privacy/
-- https://dosh8212.github.io/tripwright-site/terms/
+- https://tripwright.app/ (landing page; the support section is `#support`, the store's Support URL)
+- https://tripwright.app/privacy/
+- https://tripwright.app/terms/
+
+`CNAME` sets the custom domain (DNS and settings: `docs/custom-domain.md` in the app repo);
+GitHub redirects the old `dosh8212.github.io/tripwright-site/...` addresses here.
+`.well-known/apple-app-site-association` lets trip links open the app.
 
 The source of truth is `site/` in the private app repo; copy changes from there. Keep the text in
 step with the in-app pages and update the "Last updated" date when it changes.
 
 ## The web app (`app/`) and trip links
 
-Share links from the app open `https://dosh8212.github.io/tripwright-site/app/...`
+Share links from the app open `https://tripwright.app/app/...`
 (`/trip/<slug>`, `/collab/<key>`, `/shared?t=...`). `app/` is the web build of the app
 (`npm run build:site` in the app repo). The app repo's `publish-web.yml` workflow replaces it
 on every push to main once its `SITE_DEPLOY_TOKEN` secret is set. `404.html` sends trip
