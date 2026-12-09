@@ -1,0 +1,14 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["H69ZF54MVC.com.tripwright.app"],
+        "components": [
+          { "/": "/app/trip/*", "comment": "View-only trip links" },
+          { "/": "/app/collab/*", "comment": "Can view and edit links" },
+          { "/": "/app/shared/*", "comment": "Quick links" }
+        ]
+      }
+    ]
+  }
+}
