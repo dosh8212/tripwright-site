@@ -81,7 +81,7 @@ function setEnroute(next, progress) {
     erTarget = next;
     const b = beats[next], h = b.querySelector('h2');
     enroute.href = '#' + b.id;
-    erKicker.textContent = next === beats.length - 1 ? 'Flying home' : `Next stop · Island ${next} of ${beats.length - 1}`;
+    erKicker.textContent = next === 0 ? 'Back to the start' : next === beats.length - 1 ? 'Flying home' : `Next stop · Island ${next} of ${beats.length - 1}`;
     erName.textContent = b.dataset.label;
     erTeaser.textContent = h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
   }
@@ -90,55 +90,88 @@ function setEnroute(next, progress) {
 
 /** Shows exactly one thing at every scroll position: the island's card while the bird circles it,
     otherwise the "next stop" card for the island ahead. */
-function updatePanels(film) {
+let flight = null; // { to, from }: a jump to another island the gull is still flying
+function updatePanels(film, want) {
   const last = beats.length - 1;
   let i = Math.floor(film + (1 - ARRIVE)), local = film - i;
   i = Math.min(i, last);
   const end = i === 0 ? 0.4 : PANEL_END;
-  const panelOn = i === last || local < end;
+  // The page has already moved to another island's notch: that island's card is the one on screen,
+  // so until the gull gets there, show it as the next stop with the flight's progress.
+  const target = Math.min(Math.floor(want + (1 - ARRIVE)), last);
+  if (target !== i && Math.abs(want - film) > 0.03) {
+    if (!flight || flight.to !== target) flight = { to: target, from: film };
+  } else flight = null;
+  const panelOn = !flight && (i === last || local < end);
   beats.forEach((b, k) => b.classList.toggle('on', panelOn && k === i));
   const flying = !panelOn;
-  if (flying) setEnroute(i + 1, (local - end) / (ARRIVE - end));
+  if (flight) setEnroute(flight.to, 1 - Math.abs(want - film) / Math.max(0.01, Math.abs(want - flight.from)));
+  else if (flying) setEnroute(i + 1, (local - end) / (ARRIVE - end));
   enroute.classList.toggle('on', flying);
   setCurrent(i);
   root.style.setProperty('--progress', (film / beats.length).toFixed(4));
 }
 
-/* Soft snapping: when the visitor stops scrolling partway through a flight, the page glides on to
-   the island ahead (or back to the card they left, if they were scrolling up), so it never rests on
-   open sea with nothing to read. It waits for fingers to lift and momentum to settle, and never
-   fights a visitor who is still scrolling. */
-function scrollForFilm(f) {
-  const i = Math.min(Math.floor(f), beats.length - 1), b = beats[i];
-  return b.offsetTop + Math.max(1, b.offsetHeight - window.innerHeight) * (f - i);
+/* Gear-notch scrolling: each island is a notch the scroll clicks into. One flick of the wheel, the
+   trackpad or a finger moves exactly one notch, however fast it is, and the page rests on that
+   island's card until the visitor scrolls again. The notches are tiny markers the browser snaps to
+   (CSS scroll-snap with scroll-snap-stop: always), so it feels native on every device; the film then
+   flies the gull to the new island on its own. Notch positions are film positions: 0 = departure,
+   1..6 = an island's card, and Home Port's notch sits once the gull has landed. */
+const NOTCH_AT = (i) => (i === beats.length - 1 ? 0.98 : 0);
+function addNotches() {
+  beats.forEach((b, i) => {
+    const n = document.createElement('i');
+    n.className = 'notch'; n.setAttribute('aria-hidden', 'true');
+    b.appendChild(n);
+  });
+  const place = () => beats.forEach((b, i) => {
+    const n = b.querySelector('.notch');
+    n.style.top = `${Math.max(0, (b.offsetHeight - window.innerHeight) * NOTCH_AT(i))}px`;
+  });
+  place();
+  window.addEventListener('resize', place);
+  root.classList.add('notched'); // snapping starts only once every notch is in place
+  setupGear();
 }
-function setupSnap() {
-  let lastY = window.scrollY, dir = 1, timer = 0, touching = false, gliding = false;
-  const settle = () => {
-    timer = 0;
-    if (touching) return;
-    if (gliding) { gliding = false; return; }
-    const f = targetFilm(), last = beats.length - 1;
-    let i = Math.floor(f + (1 - ARRIVE)); const local = f - i;
-    if (i >= last) return;
-    const end = i === 0 ? 0.4 : PANEL_END;
-    if (local < end) return; // a card is showing
-    const ahead = dir > 0 || (local - end) / (ARRIVE - end) > 0.5;
-    const to = ahead ? scrollForFilm(i + 1 + 0.02) : scrollForFilm(i + end - 0.08);
-    if (Math.abs(to - window.scrollY) < 2) return;
-    gliding = true;
-    window.scrollTo({ top: Math.round(to), behavior: 'smooth' });
+
+/* Touch already moves one notch per swipe (scroll-snap-stop). A mouse wheel, though, sends a burst
+   of separate ticks and a trackpad a long tail of momentum, and the browser would step one notch per
+   tick. So in the film, wheel and keys are handled here: one burst = one notch, and the page stays
+   put on that card until the visitor pauses and scrolls again. Past Home Port, in the support
+   section, scrolling is left alone. */
+function setupGear() {
+  const GAP = 220; // ms of quiet that ends a wheel burst
+  let lastWheel = 0, owner = null, busyUntil = 0; // owner of the current burst: 'gear' or 'page'
+  const notchYs = () => Array.from(document.querySelectorAll('.notch'), (n) => Math.round(n.getBoundingClientRect().top + window.scrollY));
+  /** Moves one notch up or down. Returns false when outside the film (let the browser scroll). */
+  const step = (dir) => {
+    const ys = notchYs(), y = window.scrollY, lastY = ys[ys.length - 1];
+    if (y > lastY + 2 || (dir > 0 && y >= lastY - 2)) return false; // support section, or leaving Home Port for it
+    if (performance.now() < busyUntil) return true;
+    let i = ys.findIndex((v) => v > y + 2); if (i < 0) i = ys.length; // first notch below
+    const here = ys.findIndex((v) => Math.abs(v - y) <= 2);
+    const to = here >= 0 ? here + dir : (dir > 0 ? i : i - 1);
+    if (to < 0) return true;
+    busyUntil = performance.now() + 700;
+    window.scrollTo({ top: ys[Math.min(to, ys.length - 1)], behavior: 'smooth' });
+    return true;
   };
-  const arm = (ms) => { clearTimeout(timer); timer = setTimeout(settle, ms); };
-  window.addEventListener('scroll', () => {
-    const y = window.scrollY;
-    if (Math.abs(y - lastY) > 1 && !gliding) dir = y > lastY ? 1 : -1;
-    lastY = y;
-    arm(gliding ? 160 : 260);
-  }, { passive: true });
-  window.addEventListener('touchstart', () => { touching = true; gliding = false; clearTimeout(timer); }, { passive: true });
-  window.addEventListener('touchend', () => { touching = false; arm(320); }, { passive: true });
-  ['wheel', 'keydown', 'mousedown'].forEach((t) => window.addEventListener(t, () => { gliding = false; }, { passive: true }));
+  window.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return; // pinch-zoom, sideways swipes
+    const now = performance.now();
+    if (now - lastWheel > GAP) owner = null; // a new burst
+    lastWheel = now;
+    if (owner === 'page') return;
+    if (owner === 'gear') { e.preventDefault(); return; } // the rest of a burst that already moved a notch
+    if (Math.abs(e.deltaY) < 1) return;
+    if (step(Math.sign(e.deltaY))) { owner = 'gear'; e.preventDefault(); } else owner = 'page';
+  }, { passive: false });
+  window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
+    const dir = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1, ' ': e.shiftKey ? -1 : 1 }[e.key];
+    if (dir && step(dir)) e.preventDefault();
+  });
 }
 
 /* Sound: off until the visitor turns it on; the choice is remembered for their next visit. */
@@ -224,6 +257,8 @@ function frameFor(world, film, k) {
   world.setFrame(frame.x, frame.y);
 }
 
+const FLY_SPEED = 0.85; // film units (islands) per second, at most
+
 async function startFilm() {
   root.classList.add('film');
   splitHeadings();
@@ -237,18 +272,22 @@ async function startFilm() {
     return;
   }
   window.addEventListener('resize', () => { world.resize(); });
-  setupSnap();
+  addNotches();
   const sound = await setupSound();
   let film = targetFilm(), last = performance.now(), first = true;
   const loop = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     const want = targetFilm();
-    film += (want - film) * (1 - Math.exp(-dt * 5)); // smooth, unhurried catch-up like a camera on rails
+    // Smooth, unhurried catch-up like a camera on rails: eases in and out, and never flies faster than
+    // about one island a second on a single step, so a notch-to-notch jump plays as the gull's whole flight
+    const step = (want - film) * (1 - Math.exp(-dt * 3.2));
+    const cap = Math.max(FLY_SPEED, Math.abs(want - film) * 0.9) * dt; // long jumps (the island rail) go quicker
+    film += Math.max(-cap, Math.min(cap, step));
     if (Math.abs(want - film) < 0.0005) film = want;
     frameFor(world, film, first ? 1 : 1 - Math.exp(-dt * 4));
     world.render(film, dt);
     sound.update(film);
-    updatePanels(film);
+    updatePanels(film, want);
     if (first) { first = false; root.classList.add('ready'); }
     requestAnimationFrame(loop);
   };

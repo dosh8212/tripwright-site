@@ -147,6 +147,12 @@ h3 { font-size: 1.25rem; margin: 0 0 8px; }
 .scroll-cue { display: none; }
 
 /* ---------- Film mode: pinned scenes over the 3D sea ---------- */
+/* Gear-notch scrolling: the page only comes to rest on a notch (one per island) or in the support
+   section, and never skips a notch, however hard the visitor scrolls */
+html.notched { scroll-snap-type: y mandatory; scroll-padding-top: 0; }
+.notch { position: absolute; left: 0; top: 0; width: 1px; height: 1px; pointer-events: none; scroll-snap-align: start; scroll-snap-stop: always; }
+.notched .support { scroll-snap-align: start; scroll-margin-top: 60px; }
+.notched .site-footer { scroll-snap-align: end; }
 .film .beat { height: 240vh; }
 .film .hero { height: 170vh; }
 .film .port { height: 200vh; }
@@ -212,7 +218,7 @@ h3 { font-size: 1.25rem; margin: 0 0 8px; }
 @media (max-width: 899px) {
   .film .stick { align-content: end; padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
   .film .hero .stick { align-content: start; padding-top: calc(84px + env(safe-area-inset-top, 0px)); }
-  .film .panel { max-height: 56vh; overflow-y: auto; padding: 20px; }
+  .film .panel { max-height: 62vh; overflow-y: auto; padding: 20px; }
   .film .panel .also { display: none; }
   .film .panel p, .film .ticks li { font-size: .94rem; }
   .film .ticks li { margin: 6px 0; }
