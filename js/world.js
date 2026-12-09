@@ -290,7 +290,7 @@ export function createWorld(canvas) {
     state.look.lerp(lookAt, k);
     camera.position.copy(state.camPos);
     camera.lookAt(state.look);
-    if (filmed) filmGull.update(film, dt, camera, bird.position, perchTop, state.roll, gullTint, scene.fog.color);
+    if (filmed) filmGull.update(film, dt, camera, bird.position, perchTop, state.roll, gullTint, scene.fog.color, sky.uniforms.sunDir.value, sun.color);
 
     islands.forEach((g) => g.tick && g.tick(state.time, night));
     // Boats ride the swell: each one rises and falls with the water under it, rocking a little
