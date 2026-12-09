@@ -37,6 +37,14 @@ body {
   background: linear-gradient(180deg, #f9cfa6 0%, #bfe6ff 14%, #9ee3e3 40%, #ffc98a 55%, #8b5fa8 66%, #0c2340 76%, #27467a 86%, #f2b38a 100%);
 }
 .film body { background: #f9cfa6; }
+/* While the 3D scene loads, a still of the opening view (dawn sky over the sea) sits behind the page,
+   so the first screen already looks finished; the scene fades in over it */
+.film body::before {
+  content: ""; position: fixed; inset: 0; z-index: -3; pointer-events: none;
+  background:
+    radial-gradient(60% 30% at 70% 22%, rgba(255, 236, 214, .9), transparent 70%),
+    linear-gradient(180deg, #d9c3cf 0%, #efd3c4 30%, #f3d9c4 44%, #8fc3c6 47%, #3f9aa3 60%, #1d6f80 80%, #135a6c 100%);
+}
 a { color: inherit; }
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; border-radius: 6px; }
 
@@ -204,6 +212,9 @@ html.notched { scroll-snap-type: y mandatory; scroll-padding-top: 0; }
   .film .postcard .phone { animation: none; }
   .film.ready .beat:not(.on) .postcard { opacity: 0; transform: rotate(5deg) translateY(80px) scale(.62); }
   .film.ready .beat.on .postcard { transition-delay: .3s; }
+  /* The island's phone sits by the rail here, so the rail's name tag shows only on hover or focus
+     (the top bar already names the island) and never covers the phone */
+  .film .rail a.here:not(:hover):not(:focus-visible) span { opacity: 0; transform: translate(8px, -50%); }
 }
 
 .film .scroll-cue {

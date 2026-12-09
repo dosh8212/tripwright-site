@@ -161,7 +161,6 @@ function harborIsle() {
   boats[0].position.set(22, 0, 26); boats[1].position.set(10, 0, 34); boats[2].position.set(28, 0, 14);
   boats.forEach((b, i) => { b.rotation.y = i * 1.3; b.userData.role = 'boat'; g.add(b); });
   g.tick = (t, night) => {
-    boats.forEach((b, i) => { b.rotation.z = Math.sin(t * 1.3 + i) * 0.07; b.rotation.x = Math.sin(t * 0.9 + i) * 0.04; b.position.y = Math.sin(t * 1.4 + i * 2) * 0.35 - 0.1; });
     houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 2; });
     sway(grove, t);
   };
@@ -205,6 +204,32 @@ function lighthouseRock() {
   return g;
 }
 
+/** Weathered dock boards: grey-brown planks with grain, gaps and wear, drawn on a canvas. */
+let dockTex = null;
+function dockBoards() {
+  if (dockTex) return dockTex;
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 1024; const x = cv.getContext('2d');
+  const rand = (() => { let v = 7; return () => ((v = (v * 16807) % 2147483647) / 2147483647); })();
+  const boards = 5, bw = cv.width / boards;
+  for (let i = 0; i < boards; i++) {
+    const tone = 92 + rand() * 30;
+    x.fillStyle = `rgb(${tone + 18},${tone + 6},${tone - 10})`; x.fillRect(i * bw, 0, bw, cv.height);
+    for (let k = 0; k < 40; k++) { // grain
+      x.strokeStyle = `rgba(${40 + rand() * 30},${30 + rand() * 20},20,${0.08 + rand() * 0.12})`; x.lineWidth = 0.6 + rand() * 1.4;
+      const gx = i * bw + 3 + rand() * (bw - 6); x.beginPath(); x.moveTo(gx, 0);
+      for (let y = 0; y <= cv.height; y += 64) x.lineTo(gx + Math.sin(y * 0.01 + k) * 2.5, y);
+      x.stroke();
+    }
+    for (let y = rand() * 300; y < cv.height; y += 260 + rand() * 300) { // board ends and nail heads
+      x.fillStyle = 'rgba(25,18,12,.55)'; x.fillRect(i * bw, y, bw, 3);
+      x.fillStyle = 'rgba(40,40,40,.7)'; x.fillRect(i * bw + 8, y + 9, 3, 3); x.fillRect(i * bw + bw - 11, y + 9, 3, 3);
+    }
+    x.fillStyle = 'rgba(20,14,10,.8)'; x.fillRect(i * bw, 0, 3, cv.height); // gaps between boards
+  }
+  dockTex = new THREE.CanvasTexture(cv); dockTex.colorSpace = THREE.SRGBColorSpace; dockTex.anisotropy = 8;
+  return dockTex;
+}
+
 /** 7. Home Port: a larger island with a sunrise town along the shore and a long dock. */
 function homePort() {
   const g = new THREE.Group();
@@ -215,12 +240,21 @@ function homePort() {
     const a = -0.95 + i * 0.38, x = Math.sin(a) * 17, z = Math.cos(a) * 17 - 2;
     const hs = house(3 + (i % 2), w, r); hs.position.set(x, h(x, z) - 0.2, z); hs.rotation.y = a; hs.userData.role = 'house'; g.add(hs); return hs;
   });
-  const dock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 24), mat(C.wood)); dock.position.set(0, 1.7, 30); dock.userData.keep = true; g.add(shadows(dock));
-  for (let i = 0; i < 6; i++) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 4.6, 8), mat(0x6d4a2f)); post.position.set(i % 2 ? 1.4 : -1.4, -0.4, 20 + i * 4); post.userData.keep = true; g.add(shadows(post)); }
+  const boards = new THREE.MeshStandardMaterial({ map: dockBoards(), roughness: 0.9 });
+  const dock = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.3, 24), boards); dock.position.set(0, 1.7, 30); dock.userData.keep = true; g.add(shadows(dock));
+  // Pilings: round, weathered, dark and wet where the water reaches them
+  const pileTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; const x = cv.getContext('2d');
+    const gr = x.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#7a6450'); gr.addColorStop(0.36, '#5e4a38'); gr.addColorStop(0.44, '#2c2620'); gr.addColorStop(1, '#1d2a26');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 256);
+    for (let k = 0; k < 30; k++) { x.fillStyle = `rgba(0,0,0,${0.05 + Math.random() * 0.1})`; x.fillRect(Math.random() * 64, 0, 1 + Math.random() * 2, 256); }
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const pileMat = new THREE.MeshStandardMaterial({ map: pileTex, roughness: 0.85 });
+  for (let i = 0; i < 6; i++) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.28, 4.6, 14), pileMat); post.position.set(i % 2 ? 1.4 : -1.4, -0.4, 20 + i * 4); post.userData.keep = true; g.add(shadows(post)); }
   g.userData.perch = new THREE.Vector3(1.4, 1.9, 40); // top of the last dock post, where the gull lands
   const b = boat(2.4, C.coral); b.position.set(-7, 0, 33); b.userData.role = 'boat'; g.add(b);
   g.tick = (t, night) => {
-    b.rotation.z = Math.sin(t * 1.3) * 0.07; b.position.y = Math.sin(t * 1.4) * 0.35 - 0.1;
     houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 2; });
     sway(grove, t);
   };
