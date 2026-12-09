@@ -7,9 +7,7 @@ import * as THREE from '../vendor/three.module.min.js';
 
 const FPS = 24;
 /* Where the turn and the landing sit in the scrubbed take (frame numbers) */
-const TURN = [0, 48], LAND = [49, 77, 148]; // the take holds only these frames (turn, then landing)
-/* How far up the card the gull's feet are once it stands on the post (fraction of the card) */
-const FEET = 0.26;
+const TURN = [0, 48]; // the scrubbed take: the turn at the start (it used to hold a landing, now unused)
 
 /** Starts loading a clip into a video element. */
 function loadVideo(v, src, loop) {
@@ -19,7 +17,7 @@ function loadVideo(v, src, loop) {
 }
 
 const VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }';
-const FS = `uniform sampler2D map; uniform vec3 tint, haze, sunCol; uniform float opacity, sunSide, grounded; uniform vec2 px; varying vec2 vUv;
+const FS = `uniform sampler2D map; uniform vec3 tint, haze, sunCol; uniform float opacity, sunSide; uniform vec2 px; varying vec2 vUv;
   vec4 tap(vec2 o){
     float x = clamp(vUv.x + o.x, .002, .998) * .5, y = clamp(vUv.y + o.y, .002, .998);
     return vec4(texture2D(map, vec2(x, y)).rgb, texture2D(map, vec2(x + .5, y)).r);
@@ -44,30 +42,18 @@ const FS = `uniform sampler2D map; uniform vec3 tint, haze, sunCol; uniform floa
     float side = (vUv.x - .5) * sunSide;
     c *= 1. + side * .55;
     c += sunCol * max(0., side) * .05 * smoothstep(.3, .9, l);
-    // Underside: sky light above, warm bounce from the boards below, and a little occlusion where it stands
-    c *= mix(1., .62 + .38 * smoothstep(.12, .42, vUv.y), grounded);
+    // A little shade on the belly (sky above, sea below)
+    c *= .84 + .16 * smoothstep(.1, .6, vUv.y);
     c = mix(c, haze * l * 1.1, .12);
     // Feather the outer edge a touch more where it meets the air
     gl_FragColor = vec4(c, a * opacity);
   }`;
 
-const SHADOW_FS = `uniform sampler2D map; uniform float opacity, radius; uniform vec3 centre; uniform vec2 px; varying vec2 vUv; varying vec3 vW;
-  float m(vec2 o){ float x = clamp(vUv.x + o.x, .002, .998) * .5 + .5; return texture2D(map, vec2(x, clamp(vUv.y + o.y, .002, .998))).r; }
-  void main(){
-    // A soft, blurred silhouette of the gull, laid on the boards and fading with distance from the feet
-    float a = m(vec2(0.)) * .28;
-    for (int i = 0; i < 8; i++) { float t = float(i) * .785; vec2 o = vec2(cos(t), sin(t)) * px * 5.; a += m(o) * .09; a += m(o * 2.) * .0; }
-    float d = length(vW.xz - centre.xz);
-    a *= (1. - smoothstep(radius * .55, radius, d)) * (1. - vUv.y * .55);
-    gl_FragColor = vec4(0., 0., 0., a * opacity);
-  }`;
-const SHADOW_VS = 'varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }';
-
 /** Creates the filmed gull. Add .group to the scene; call update(...) every frame. */
 export function createFilmGull() {
   const group = new THREE.Group();
   const tint = { value: new THREE.Color(1, 1, 1) }, haze = { value: new THREE.Color(0.8, 0.8, 0.8) };
-  const sunCol = { value: new THREE.Color(1, 1, 1) }, sunSide = { value: 0 }, grounded = { value: 0 }, px = { value: new THREE.Vector2(1 / 640, 1 / 640) };
+  const sunCol = { value: new THREE.Color(1, 1, 1) }, sunSide = { value: 0 }, px = { value: new THREE.Vector2(1 / 640, 1 / 640) };
   // The gull flying at the camera is on screen first, so its clip loads first; the other two start
   // once it has arrived, so they don't compete with it (or with the islands) for a slow connection.
   const clips = ['front', 'rear', 'scrub'].map((name) => {
@@ -76,7 +62,7 @@ export function createFilmGull() {
     tex.colorSpace = THREE.NoColorSpace; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
     const mat = new THREE.ShaderMaterial({
       vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false,
-      uniforms: { map: { value: tex }, tint, haze, sunCol, sunSide, grounded, px, opacity: { value: 0 } },
+      uniforms: { map: { value: tex }, tint, haze, sunCol, sunSide, px, opacity: { value: 0 } },
     });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
     mesh.renderOrder = 2; mesh.frustumCulled = false; group.add(mesh);
@@ -87,21 +73,6 @@ export function createFilmGull() {
     return c;
   });
   const [front, rear, scrub] = clips;
-  // The gull's own shadow once it stands: its silhouette laid on the boards, away from the sun, plus a small dark spot under the feet
-  const shadowGeo = new THREE.PlaneGeometry(1, 1);
-  const shadowMat = new THREE.ShaderMaterial({
-    vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, transparent: true, depthWrite: false,
-    uniforms: { map: { value: scrub.tex }, opacity: { value: 0 }, radius: { value: 0.5 }, centre: { value: new THREE.Vector3() }, px },
-  });
-  const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-  shadow.rotation.order = 'YXZ'; shadow.rotation.x = -Math.PI / 2; shadow.renderOrder = 1.5; shadow.frustumCulled = false; group.add(shadow);
-  const spotTex = (() => {
-    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const x = cv.getContext('2d');
-    const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.8)'); gr.addColorStop(.5, 'rgba(0,0,0,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(cv);
-  })();
-  const spot = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: spotTex, transparent: true, depthWrite: false, opacity: 0 }));
-  spot.rotation.x = -Math.PI / 2; spot.renderOrder = 1.4; group.add(spot);
   front.start();
   front.video.addEventListener('loadeddata', () => { rear.start(); scrub.start(); }, { once: true });
   setTimeout(() => clips.forEach((c) => c.start()), 8000); // in any case, don't wait forever
@@ -149,9 +120,8 @@ export function createFilmGull() {
       if (hazeColor) haze.value.copy(hazeColor);
       // How much of each clip shows
       const turnIn = S(film, 0.1, 0.14), turnOut = S(film, 0.68, 0.74);
-      const landIn = S(film, 7.38, 7.42);
       let wFront = 1 - turnIn;
-      let wScrub = Math.max(turnIn * (1 - turnOut), landIn);
+      let wScrub = turnIn * (1 - turnOut);
       let wRear = Math.max(0, 1 - wFront - wScrub);
       // A clip still loading on a slow connection: the nearest one that has arrived stands in for it
       if (!scrub.ok) { if (rear.ok && film > 0.5) wRear += wScrub; else wFront += wScrub; wScrub = 0; }
@@ -159,47 +129,20 @@ export function createFilmGull() {
       appear = Math.min(1, appear + dt / 0.8); // the gull fades in the first time it's shown
       // Which frame of the take
       if (film < 1) seek(L(TURN[0], TURN[1], S(film, 0.12, 0.7)));
-      else if (film >= 7.38) {
-        const f = film < 7.86 ? L(LAND[0], LAND[1], (film - 7.38) / 0.48) : L(LAND[1], LAND[2], Math.min(1, (film - 7.86) / 0.13));
-        seek(f);
-      }
       if (wFront > 0.001) runLoop(front, dt); else pauseLoop(front);
       if (wRear > 0.001) runLoop(rear, dt); else pauseLoop(rear);
-      // Card size: a gull with spread wings fills most of its card; standing, the card is smaller
-      const standing = S(film, 7.8, 7.95);
-      // (standing it is about a third of the dock's width, a herring gull's size)
-      const size = L(L(13, 9, S(film, 7.4, 7.8)), 3.6, standing);
-      // Touchdown settle: as the wings fold it dips a touch onto its feet, springs back, and rests
-      const x = Math.min(1, Math.max(0, (film - 7.86) / 0.14));
-      const settle = Math.sin(x * Math.PI * 3) * Math.exp(-x * 3.2) * (1 - S(x, 0.8, 1)) * standing;
-      const squash = 1 - settle * 0.045, dip = -settle * 0.035 * size;
-      grounded.value = standing;
-      // Its shadow: the silhouette falls away from the sun, short when the sun is high, long when low
-      const sd = sunDir || shDir.set(0.3, 0.4, -0.8);
-      shDir.set(-sd.x, 0, -sd.z); if (shDir.lengthSq() < 1e-4) shDir.set(0, 0, 1); shDir.normalize();
-      const sunH = Math.max(0.15, Math.min(1, sd.y)), len = size * 0.62 * THREE.MathUtils.clamp(0.28 / sunH, 0.25, 0.9);
-      shadow.scale.set(size * 0.8, len, 1);
-      shadow.rotation.y = Math.atan2(-shDir.x, -shDir.z);
-      shadow.position.copy(perchTop).addScaledVector(shDir, len * 0.5 - 0.0).add(tmp.set(0, 0.035, 0));
-      shadow.position.addScaledVector(shDir, -(len * (FEET / (1 - FEET)) * 0)); // feet sit at the card's base
-      shadowMat.uniforms.centre.value.copy(perchTop); shadowMat.uniforms.radius.value = 0.62;
-      shadowMat.uniforms.opacity.value = standing * 0.6 * appear * (scrub.mesh.visible ? 1 : 0);
-      spot.position.copy(perchTop).add(tmp.set(0, 0.04, 0)); spot.scale.set(0.5, 0.42, 1);
-      spot.material.opacity = standing * 0.5 * appear;
+      // Card size: the gull with spread wings fills most of its card; it eases off the screen at the end
+      const size = L(13, 9, S(film, 7.4, 7.8));
+      const fade = 1 - S(film, 7.8, 7.98); // lost in the haze far away
       clips.forEach((c, i) => {
         const w = [wFront, wRear, wScrub][i];
-        c.mat.uniforms.opacity.value = w * appear;
+        c.mat.uniforms.opacity.value = w * appear * fade;
         c.mesh.visible = w > 0.001;
         if (c.mesh.visible && c.video.readyState >= 2) c.tex.needsUpdate = true;
         c.mesh.quaternion.copy(camera.quaternion);
         c.mesh.rotateZ(-roll * 0.6);
-        c.mesh.scale.set(size, size * (standing > 0 ? squash : 1), 1);
-        // Flying: card centred on the bird. Standing: feet on the post top.
+        c.mesh.scale.setScalar(size);
         c.mesh.position.copy(pos);
-        if (standing > 0) {
-          tmp.copy(perchTop).add(new THREE.Vector3(0, (0.5 - FEET) * size * (squash) + dip, 0));
-          c.mesh.position.lerp(tmp, standing);
-        }
       });
     },
   };

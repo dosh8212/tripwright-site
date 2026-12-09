@@ -227,21 +227,23 @@ export function createWorld(canvas) {
     seabed.time.value = state.time;
 
     const S = THREE.MathUtils.smoothstep;
-    const land = S(film, LAND_FROM, 7.86), legs = S(film, 7.6, 7.78), fold = S(film, 7.86, 7.97);
+    const land = 0, legs = 0, fold = 0; // no landing: at the end the gull flies off into the distance
+    const away = S(film, LAND_FROM, 7.99);
     const u = routeParam(Math.min(film, LAND_FROM));
     const pos = route.curve.getPoint(u);
     const tan = route.curve.getTangent(Math.min(u + 0.0005, 1)).normalize();
     const seaward = new THREE.Vector3().subVectors(perch, ISLANDS[6]).setY(0).normalize();
-    if (land > 0) {
-      const dir = new THREE.Vector3().subVectors(perch, pos).setY(0).normalize();
-      pos.lerp(perch, land);
-      tan.lerp(dir, Math.min(1, land * 3)).setY(0).normalize().lerp(seaward, fold).normalize();
-    }
     // Bank into turns: compare heading with last frame's heading.
     const turn = state.lastTan.x * tan.z - state.lastTan.z * tan.x;
     state.roll = THREE.MathUtils.lerp(state.roll, THREE.MathUtils.clamp(-turn * 40, -0.7, 0.7), 0.08) * (1 - land);
     state.lastTan.copy(tan);
+    const base = pos.clone(); // where the camera stays once the gull heads off
     bird.position.copy(pos);
+    if (away > 0) { // fly on along the last heading, climbing and shrinking away
+      const leave = away * away * 0.4 + away * 0.6;
+      bird.position.addScaledVector(tan, leave * 320).add(new THREE.Vector3(0, leave * 34, 0));
+      pos.copy(bird.position);
+    }
     bird.position.y += Math.sin(state.time * 1.7) * 0.4 * (1 - land);
     bird.lookAt(pos.clone().add(tan));
     bird.rotateZ(state.roll);
@@ -263,9 +265,9 @@ export function createWorld(canvas) {
       : film >= 1 ? Math.sin(Math.PI * Math.min(local / 0.55, 1)) : 0;
     const island = film >= 1 ? ISLANDS[Math.min(Math.floor(film), 7) - 1] : null;
     const back = film < 1 ? 26 : 22, up = film < 1 ? 7 : 3.5;
-    const want = pos.clone().addScaledVector(tan, -back).add(new THREE.Vector3(0, up, 0));
+    const want = base.clone().addScaledVector(tan, -back).add(new THREE.Vector3(0, up, 0));
     if (island) {
-      const out = new THREE.Vector3().subVectors(pos, island).setY(0).normalize();
+      const out = new THREE.Vector3().subVectors(base, island).setY(0).normalize();
       want.addScaledVector(out, 18 * near).add(new THREE.Vector3(0, 1.5 * near, 0));
     }
     const lookAt = pos.clone().addScaledVector(tan, 10);
@@ -280,11 +282,7 @@ export function createWorld(canvas) {
       lookAt.lerp(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), facing);
     }
     if (island) lookAt.lerp(island.clone().setY(4), 0.85 * near);
-    if (land > 0) { // end on the gull on its post, with the town behind
-      const side = new THREE.Vector3(-seaward.z, 0, seaward.x);
-      want.lerp(pos.clone().addScaledVector(seaward, 7.5).addScaledVector(side, 3.3).add(new THREE.Vector3(0, 1.9, 0)), land);
-      lookAt.lerp(pos.clone().lerp(ISLANDS[6].clone().setY(4), 0.12), land);
-    }
+    if (away > 0) lookAt.lerp(pos, 0.75 * S(away, 0, 0.25)); // follow it with the eyes, not the camera
     const k = 1 - Math.pow(0.0015, dt);
     state.camPos.lerp(want, k);
     state.look.lerp(lookAt, k);
