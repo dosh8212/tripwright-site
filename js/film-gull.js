@@ -133,7 +133,7 @@ export function createFilmGull() {
       if (wRear > 0.001) runLoop(rear, dt); else pauseLoop(rear);
       // Card size: the gull with spread wings fills most of its card; it eases off the screen at the end
       const size = L(13, 9, S(film, 7.4, 7.8));
-      const fade = 1 - S(film, 7.8, 7.98); // lost in the haze far away
+      const fade = 1 - S(film, 7.93, 7.995); // lost in the haze far away
       clips.forEach((c, i) => {
         const w = [wFront, wRear, wScrub][i];
         c.mat.uniforms.opacity.value = w * appear * fade;

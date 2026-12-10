@@ -233,7 +233,7 @@ export function createWorld(canvas) {
 
     const S = THREE.MathUtils.smoothstep;
     const land = 0, legs = 0, fold = 0; // no landing: at the end the gull flies off into the distance
-    const away = S(film, LAND_FROM, 7.99), fin = S(film, 7.55, 7.95);
+    const away = S(film, 7.62, 7.99), fin = S(film, LAND_FROM, 7.7); // first the island, dock and boat come into view, then the gull leaves
     const u = routeParam(Math.min(film, LAND_FROM));
     const pos = route.curve.getPoint(u);
     const tan = route.curve.getTangent(Math.min(u + 0.0005, 1)).normalize();
@@ -244,9 +244,14 @@ export function createWorld(canvas) {
     state.lastTan.copy(tan);
     const base = pos.clone(); // where the camera stays once the gull heads off
     bird.position.copy(pos);
-    if (away > 0) { // fly on along the last heading, climbing and shrinking away
-      const leave = away * away * 0.4 + away * 0.6;
-      bird.position.addScaledVector(tan, leave * 320).add(new THREE.Vector3(0, leave * 34, 0));
+    if (film > LAND_FROM) { // after Home Port: it drifts on, then slowly crosses over the island and climbs into the sky
+      bird.position.addScaledVector(tan, 10 * S(film, LAND_FROM, 7.62));
+      if (away > 0) {
+        const over = ISLANDS[6].clone().setY(15), sky = ISLANDS[6].clone().addScaledVector(finOut, -170).setY(105);
+        const t = away, a1 = bird.position.clone();
+        if (t < 0.5) bird.position.copy(a1.lerp(over, t * 2));
+        else bird.position.copy(over.lerp(sky, (t - 0.5) * 2)); // steady pace, no stop over the island
+      }
       pos.copy(bird.position);
     }
     bird.position.y += Math.sin(state.time * 1.7) * 0.4 * (1 - land);
@@ -287,9 +292,9 @@ export function createWorld(canvas) {
       lookAt.lerp(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), facing);
     }
     if (island) lookAt.lerp(island.clone().setY(4), 0.85 * near);
-    if (away > 0) lookAt.lerp(pos, 0.75 * S(away, 0, 0.25) * (1 - fin)); // follow it with the eyes first
     // Then the camera settles on Home Port with its boat and dock, the gull long gone
     want.lerp(finCam, fin); lookAt.lerp(finLook, fin);
+    if (away > 0) lookAt.lerp(pos.clone().lerp(finLook, 0.35), 0.8 * S(away, 0.35, 0.9)); // tip the view up after it as it climbs
     const k = 1 - Math.pow(0.0015, dt);
     state.camPos.lerp(want, k);
     state.look.lerp(lookAt, k);
