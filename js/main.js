@@ -269,6 +269,25 @@ function frameFor(world, film, k) {
   world.setFrame(frame.x, frame.y);
 }
 
+/* Turning the phone between portrait and landscape changes every beat's height, so the same scroll position would mean a different
+   place in the film and the gull would jump forward or back. So when the window's shape changes, the film is held where it was
+   and the scroll position is moved to match once the new layout has settled. */
+let holdFilm = null, holdTimer = 0, lastW = window.innerWidth, lastH = window.innerHeight, stableFilm = 0;
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  const shaped = w !== lastW || Math.abs(h - lastH) > lastH * 0.25; // not the address bar sliding away
+  lastW = w; lastH = h;
+  if (!shaped || !beats.length) return;
+  if (holdFilm === null) holdFilm = stableFilm;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => {
+    const f = Math.max(0, Math.min(holdFilm, beats.length - 0.0001)), i = Math.floor(f), b = beats[i];
+    const span = Math.max(1, b.offsetHeight - window.innerHeight);
+    window.scrollTo({ top: b.offsetTop + (f - i) * span, behavior: 'instant' });
+    holdFilm = null;
+  }, 320);
+});
+
 const FLY_SPEED = 0.78; // film units (islands) per second, at most
 
 async function startFilm() {
@@ -292,7 +311,8 @@ async function startFilm() {
   let film = targetFilm(), last = performance.now(), first = true;
   const loop = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    const want = targetFilm();
+    const want = holdFilm !== null ? holdFilm : targetFilm();
+    if (holdFilm === null) stableFilm = want;
     // Smooth, unhurried catch-up like a camera on rails: eases in and out, and never flies faster than
     // about one island a second on a single step, so a notch-to-notch jump plays as the gull's whole flight
     const step = (want - film) * (1 - Math.exp(-dt * 2.7));
