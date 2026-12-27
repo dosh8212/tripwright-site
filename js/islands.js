@@ -14,6 +14,28 @@ function mat(color, extra) {
 /** Marks every mesh in an object as casting and receiving shadows. */
 function shadows(o) { o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } }); return o; }
 
+/** A soft round glow (additive sprite) for lamps: bright core fading to nothing. Its opacity is set by the night. */
+let glowTex = null;
+function glow(color, size) {
+  if (!glowTex) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128; const x = cv.getContext('2d');
+    const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.12, 'rgba(255,255,255,.7)'); g.addColorStop(0.4, 'rgba(255,255,255,.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128); glowTex = new THREE.CanvasTexture(cv); glowTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  sp.scale.setScalar(size); sp.userData.keep = true; return sp;
+}
+/** A lantern on a post: a glass box that glows (emissive, so the bloom picks it up) with a halo round it. */
+function lantern(x, y, z) {
+  const post = new THREE.Group(); post.userData.keep = true;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, y, 8), mat(0x2b241d)); pole.position.y = y / 2; pole.userData.keep = true; post.add(pole);
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.34), new THREE.MeshStandardMaterial({ color: 0xffe6b0, emissive: 0xffb54d, emissiveIntensity: 0.4, roughness: 0.4 }));
+  lamp.position.y = y + 0.2; lamp.userData.keep = true; post.add(lamp);
+  const halo = glow(0xffc067, 2.6); halo.position.y = y + 0.2; post.add(halo);
+  post.position.set(x, 0, z); post.userData.lamp = lamp; post.userData.halo = halo; return post;
+}
+
 /** Common island body: terrain, palms along the beach, jungle inland, a few boulders. */
 function nature(g, h, extent, seed, opts = {}) {
   const rand = rng(seed);
@@ -161,7 +183,7 @@ function harborIsle() {
   boats[0].position.set(22, 0, 26); boats[1].position.set(10, 0, 34); boats[2].position.set(28, 0, 14);
   boats.forEach((b, i) => { b.rotation.y = i * 1.3; b.userData.role = 'boat'; g.add(b); });
   g.tick = (t, night) => {
-    houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 2; });
+    houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 6; });
     sway(grove, t);
   };
   return g;
@@ -195,11 +217,13 @@ function lighthouseRock() {
     cone.rotation.z = s * Math.PI / 2; cone.position.x = s * 35; beam.add(cone);
   });
   const light = new THREE.PointLight(0xffd98a, 0, 60, 1.8); light.position.y = 13.4; tower.add(light);
+  const lampGlow = glow(0xffe0a0, 11); lampGlow.position.y = 13.4; beam.add(lampGlow); // stays when the scanned tower replaces this one
   g.add(tower);
   g.tick = (t, night) => {
     beam.rotation.y = t * 0.9;
     beamMat.uniforms.strength.value = 0.05 + night * 0.4;
     light.intensity = night * 120;
+    lamp.material.emissiveIntensity = 1.5 + night * 9; lampGlow.material.opacity = night * (0.85 + 0.15 * Math.sin(t * 7));
   };
   return g;
 }
@@ -252,10 +276,12 @@ function homePort() {
   })();
   const pileMat = new THREE.MeshStandardMaterial({ map: pileTex, roughness: 0.85 });
   for (let i = 0; i < 6; i++) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.28, 4.6, 14), pileMat); post.position.set(i % 2 ? 1.4 : -1.4, -0.4, 20 + i * 4); post.userData.keep = true; g.add(shadows(post)); }
+  const lanterns = [22, 28, 34].flatMap((zz) => [-1.2, 1.2].map((xx) => { const l = lantern(xx, 1.9, zz); l.position.y = 1.7; g.add(l); return l; }));
   g.userData.perch = new THREE.Vector3(1.4, 1.9, 40); // top of the last dock post, where the gull lands
   const b = boat(2.4, C.coral); b.position.set(-7, 0, 33); b.userData.role = 'boat'; g.add(b);
   g.tick = (t, night) => {
-    houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 2; });
+    houses.forEach((hs) => { hs.userData.window.material.emissiveIntensity = night * 6; });
+    lanterns.forEach((l, i) => { const f = 0.94 + 0.06 * Math.sin(t * 9 + i * 2.3); l.userData.lamp.material.emissiveIntensity = 0.3 + night * 9 * f; l.userData.halo.material.opacity = night * 0.8 * f; });
     sway(grove, t);
   };
   return g;

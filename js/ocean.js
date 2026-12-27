@@ -4,6 +4,7 @@
 // water turns blue. Foam gathers where the water is thinnest along each shore.
 import * as THREE from '../vendor/three.module.min.js';
 import { NOISE } from './glsl.js';
+import { AERIAL_GLSL } from './atmosphere.js';
 
 // [direction x, direction z, wavelength, steepness]: long swell down to short chop
 const WAVES = [[1, 0.35, 95, 0.09], [0.6, 1, 57, 0.08], [-0.4, 1, 33, 0.07], [1, -0.7, 19, 0.06], [-1, -0.3, 11, 0.05], [0.2, -1, 7, 0.04]];
@@ -70,17 +71,18 @@ export function waveHeight(x, z, t, calmAt) {
 }
 
 /** Creates the ocean. Call setScene(colorTex, depthTex, w, h) each frame before drawing it. */
-export function makeOcean(mobile) {
+export function makeOcean(mobile, ripple) {
   const uniforms = {
-    time: { value: 0 }, night: { value: 0 },
-    top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
+    ...(ripple ? ripple.uniforms : { tRipple: { value: null }, rippleCenter: { value: new THREE.Vector2(1e6, 1e6) }, rippleSize: { value: 140 } }),
+    time: { value: 0 }, night: { value: 0 }, rmOn: { value: 1 },
+    top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonDir: { value: new THREE.Vector3(0, 1, 0) }, moonCol: { value: new THREE.Color(0xcfdcff) },
     fogCol: { value: new THREE.Color() }, fogNear: { value: 260 }, fogFar: { value: 1500 },
     tScene: { value: null }, tDepth: { value: null }, tRefl: { value: null }, reflVP: { value: new THREE.Matrix4() }, reflOn: { value: 0 }, res: { value: new THREE.Vector2(1, 1) },
     camNear: { value: 1 }, camFar: { value: 6000 },
     calmAt: { value: Array.from({ length: 7 }, () => new THREE.Vector2(1e5, 1e5)) },
   };
   const mat = new THREE.ShaderMaterial({
-    uniforms, side: THREE.DoubleSide,
+    uniforms, side: THREE.DoubleSide, defines: { RAYMARCH: 1 },
     vertexShader: /* glsl */ `${WAVE_FN}
       varying vec3 vWorld; varying vec2 vBase; varying float vDist, vHeight;
       void main(){
@@ -96,18 +98,37 @@ export function makeOcean(mobile) {
         vDist = -mv.z;
         gl_Position = projectionMatrix * mv;
       }`,
-    fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}
+    fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}${AERIAL_GLSL}
       uniform float night, fogNear, fogFar, camNear, camFar;
-      uniform vec3 top, hor, sunCol, sunDir, fogCol;
-      uniform sampler2D tScene, tDepth, tRefl; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res;
+      uniform vec3 top, hor, sunCol, sunDir, fogCol, moonDir, moonCol;
+      uniform sampler2D tScene, tDepth, tRefl, tRipple; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res; uniform vec2 rippleCenter; uniform float rippleSize; uniform mat4 projectionMatrix; uniform float rmOn;
       varying vec3 vWorld; varying vec2 vBase; varying float vDist, vHeight;
 
       vec3 skyAt(vec3 d){
         vec3 c = mix(hor, top, pow(max(d.y, 0.), .45));
         float s = max(dot(d, sunDir), 0.);
-        return c + sunCol * pow(s, 24.) * .35 * (1. - night * .6);
+        float m = max(dot(d, moonDir), 0.);
+        return c + sunCol * pow(s, 24.) * .35 * (1. - night * .6) + moonCol * (pow(m, 600.) * 3. + pow(m, 30.) * .1) * night;
       }
       float lin(float d){ float z = d * 2. - 1.; return 2. * camNear * camFar / (camFar + camNear - z * (camFar - camNear)); }
+
+      // The current: a steady drift, deflected and swirled round each island, slowest right at the shore
+      vec2 flowAt(vec2 p){
+        vec2 f = vec2(.9, .35);
+        for (int i = 0; i < 7; i++) {
+          vec2 d = p - calmAt[i]; float r = max(length(d), 1.);
+          vec2 outv = d / r, swirl = vec2(-outv.y, outv.x);
+          f += outv * exp(-r / 55.) * .9 + swirl * exp(-r / 80.) * 1.1;
+          f *= mix(.45, 1., smoothstep(22., 75., r));
+        }
+        return f;
+      }
+      // Slope of two layers of noise, the fine ripples of the surface
+      vec2 ripples(vec2 w){
+        vec2 q1 = w * .32 + time * vec2(.04, .02), q2 = w * .85 - time * vec2(.03, -.04);
+        float e = .2, a0 = fbm3(q1), b0 = fbm3(q2);
+        return vec2(fbm3(q1 + vec2(e, 0.)) - a0, fbm3(q1 + vec2(0., e)) - a0) * 1.4 + vec2(fbm3(q2 + vec2(e, 0.)) - b0, fbm3(q2 + vec2(0., e)) - b0);
+      }
 
       void main(){
         // Swell normal, computed per pixel so short waves stay crisp
@@ -116,13 +137,24 @@ export function makeOcean(mobile) {
         calm(p);
         ${GLSL_WAVES}
         vec3 n = normalize(vec3(-N.x, 1. - N.y, -N.z));
-        // Fine ripples from two drifting layers of noise, fading with distance
+        // Fine ripples carried along by the current. A flow map (the current's direction at every point: a steady
+        // drift that bends round each island, with eddies in its lee) slides two copies of the ripple pattern along,
+        // fading one into the other so the ripples travel without ever stretching.
         float fade = 1. - smoothstep(40., 420., vDist);
-        vec2 q1 = vWorld.xz * .32 + time * vec2(.35, .22), q2 = vWorld.xz * .85 - time * vec2(.28, -.4);
-        float e = .2, a0 = fbm3(q1), b0 = fbm3(q2);
-        vec2 g = vec2(fbm3(q1 + vec2(e, 0.)) - a0, fbm3(q1 + vec2(0., e)) - a0) * 1.4 + vec2(fbm3(q2 + vec2(e, 0.)) - b0, fbm3(q2 + vec2(0., e)) - b0);
+        vec2 fl = flowAt(vWorld.xz);
+        float ph = time * .09, p0 = fract(ph), p1 = fract(ph + .5);
+        vec2 g = mix(ripples(vWorld.xz - fl * p0 * 14.), ripples(vWorld.xz - fl * p1 * 14.), abs(1. - 2. * p0));
         n = normalize(n + vec3(-g.x, 0., -g.y) * .8 * fade);
 
+        // The simulated surface: rings from fish splashes, the gull's wake and boats, added as extra slope
+        vec2 ru = (vWorld.xz - rippleCenter) / rippleSize + .5;
+        if (ru.x > .02 && ru.x < .98 && ru.y > .02 && ru.y < .98) {
+          float te = 1. / 128.;
+          float hl = texture2D(tRipple, ru - vec2(te, 0.)).x, hr = texture2D(tRipple, ru + vec2(te, 0.)).x;
+          float hd = texture2D(tRipple, ru - vec2(0., te)).x, hu = texture2D(tRipple, ru + vec2(0., te)).x;
+          vec2 e = abs(ru - .5) * 2.;
+          n = normalize(n + vec3(hl - hr, 0., hd - hu) * 14. * (1. - smoothstep(.7, .98, max(e.x, e.y))) * (1. - smoothstep(60., 260., vDist)));
+        }
         vec3 V = normalize(cameraPosition - vWorld);
         float ndv = max(dot(n, V), 0.);
         float F = .02 + .98 * pow(1. - ndv, 5.);
@@ -142,12 +174,44 @@ export function makeOcean(mobile) {
         vec2 ruv = clamp(uv + n.xz * .035 * fade, .001, .999);
         float sd = lin(texture2D(tDepth, ruv).x);
         if (sd < vDist) { ruv = uv; sd = lin(texture2D(tDepth, uv).x); }
+        // Ray-march the refracted ray down through the water against the depth of the seabed (screen space):
+        // a few coarse steps to find where it goes under the bed, then bisection to land on it, so
+        // the bed bends and wobbles with the waves the way it does through real water.
+        #if RAYMARCH
+        if (fade > .02 && rmOn > .5) {
+          vec3 rd = refract(-V, n, .75);
+          vec3 ro = vWorld;
+          float span = min(sd - vDist, 14.) / max(-rd.y, .2) + 1.;   // march no further than the bed in view
+          float t0 = 0., t1 = span, hit = -1.;
+          for (int i = 0; i < ${mobile ? 4 : 6}; i++) {
+            float tt = span * (float(i) + 1.) / ${mobile ? '4.' : '6.'};
+            vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * tt, 1.);
+            vec2 puv = c.xy / c.w * .5 + .5;
+            if (puv.x < .001 || puv.x > .999 || puv.y < .001 || puv.y > .999) break;
+            float rz = c.w, bz = lin(texture2D(tDepth, puv).x);
+            if (bz < rz - .02) { t1 = tt; hit = 1.; break; }
+            t0 = tt;
+          }
+          if (hit > 0.) {
+            for (int j = 0; j < 3; j++) {
+              float tm = (t0 + t1) * .5;
+              vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * tm, 1.);
+              vec2 puv = c.xy / c.w * .5 + .5;
+              if (lin(texture2D(tDepth, clamp(puv, .001, .999)).x) < c.w - .02) t1 = tm; else t0 = tm;
+            }
+            vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * t1, 1.);
+            vec2 puv = clamp(c.xy / c.w * .5 + .5, .001, .999);
+            float bz = lin(texture2D(tDepth, puv).x);
+            if (bz > vDist) { ruv = mix(ruv, puv, fade); sd = mix(sd, bz, fade); }
+          }
+        }
+        #endif
         float thick = max(sd - vDist, 0.);
         float depth = thick * clamp(V.y + .12, .12, 1.);
-        vec3 below = texture2D(tScene, ruv).rgb * mix(1., .35, night);
+        vec3 below = texture2D(tScene, ruv).rgb * mix(1., .65, night);
         vec3 absorb = exp(-(depth * .5 + thick * .5) * vec3(.3, .045, .04));
-        vec3 deepCol = vec3(.01, .15, .2) * (1. - night * .75);
-        vec3 scatter = mix(vec3(.06, .56, .52), deepCol, 1. - exp(-depth * .075 - thick * .025)) * (1. - night * .9);
+        vec3 deepCol = vec3(.01, .15, .2) * (1. - night * .45);
+        vec3 scatter = mix(vec3(.06, .56, .52), deepCol, 1. - exp(-depth * .075 - thick * .025)) * (1. - night * .62);
         vec3 refr = below * absorb + scatter * (1. - absorb);
         vec3 col = mix(refr, refl, F);
 
@@ -157,6 +221,9 @@ export function makeOcean(mobile) {
         // Sun glitter
         vec3 Hv = normalize(sunDir + V); float nh = max(dot(n, Hv), 0.);
         col += sunCol * (pow(nh, 700.) * 2.4 + pow(nh, 90.) * .3) * step(-.02, sunDir.y) * (1. - night);
+        // Moon glitter: at night the water shows only the moon, no stars
+        vec3 Hm = normalize(moonDir + V); float nm = max(dot(n, Hm), 0.);
+        col += moonCol * (pow(nm, 500.) * 1.4 + pow(nm, 70.) * .2) * night * step(0., moonDir.y);
         // Foam: along shores where the water is thin, and on the tallest crests
         float fn = fbm3(vWorld.xz * .55 + time * vec2(.25, .1)) + fbm3(vWorld.xz * 1.6 - time * .2) * .5;
         float shore = 1. - smoothstep(0., 1.1, depth);
@@ -164,7 +231,8 @@ export function makeOcean(mobile) {
         foam += smoothstep(.68, .85, fbm3(vWorld.xz * 2.2 + time * .4)) * smoothstep(1., 1.7, vHeight) * .45 * fade;
         col = mix(col, vec3(.92, .96, .97) * (.25 + .75 * (1. - night)) * (.6 + .4 * max(sunDir.y + .3, 0.)), clamp(foam, 0., 1.) * .9);
 
-        col = mix(col, fogCol, smoothstep(fogNear, fogFar, vDist));
+        float af = aerial(vDist, fogNear, fogFar, .6);
+        col = mix(col * mix(vec3(1.), vec3(.86, .94, 1.06), af), fogCol, af);
         gl_FragColor = vec4(col, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

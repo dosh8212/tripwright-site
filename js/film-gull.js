@@ -7,7 +7,7 @@ import * as THREE from '../vendor/three.module.min.js';
 
 const FPS = 24;
 /* Where the turn and the landing sit in the scrubbed take (frame numbers) */
-const TURN = [0, 48]; // the scrubbed take: the turn at the start (it used to hold a landing, now unused)
+const TURN = [0, 71]; // the scrubbed take: the gull flying at the camera, then banking away into the turn (72 frames)
 
 /** Starts loading a clip into a video element. */
 function loadVideo(v, src, loop) {
@@ -69,9 +69,11 @@ export function createFilmGull() {
     const c = { name, video, tex, mat, mesh, ok: false, failed: false, playing: false, clock: 0 };
     video.addEventListener('loadeddata', () => { c.ok = true; });
     video.addEventListener('error', () => { c.failed = true; });
-    c.start = () => { if (!c.started) { c.started = true; loadVideo(video, `clips/gull-${name}.mp4`, name !== 'scrub'); } };
+    video.addEventListener('ended', () => { c.done = true; });
+    c.start = () => { if (!c.started) { c.started = true; loadVideo(video, `clips/gull-${name}.mp4`, name === 'rear'); } }; // only the flying-away clip loops: the opening clip plays once (flapping, easing into a glide) and holds
     return c;
   });
+  const generatedLoaded = false;
   const [front, rear, scrub] = clips;
   front.start();
   front.video.addEventListener('loadeddata', () => { rear.start(); scrub.start(); }, { once: true });
@@ -80,15 +82,19 @@ export function createFilmGull() {
   /** Starts a looping clip; if the phone refuses (Low Power Mode), steps through it by hand instead. */
   function runLoop(c, dt) {
     if (!c.ok) return;
-    if (!c.playing && !c.manual) {
+    const once = c === front; // plays through once, then holds its last frame (the glide)
+    if (!c.playing && !c.manual && !c.done) {
       c.playing = true;
       c.video.play().catch(() => { c.manual = true; });
     }
     if (c.manual && c.video.duration) {
-      c.clock = (c.clock + dt) % c.video.duration;
+      c.clock = once ? Math.min(c.clock + dt, c.video.duration - 0.04) : (c.clock + dt) % c.video.duration;
+      if (once && c.clock >= c.video.duration - 0.05) c.done = true;
       if (!c.video.seeking) c.video.currentTime = c.clock;
     }
   }
+  /** Back to the start of the opening shot (when the page is scrolled back to the top). */
+  function replayFront() { front.done = false; front.clock = 0; front.playing = false; front.video.pause(); front.video.currentTime = 0; }
   function pauseLoop(c) { if (c.playing && !c.video.paused) { c.video.pause(); c.playing = false; } }
   /** Moves the scrubbed take to a frame, without piling up seeks. */
   function seek(frame) {
@@ -98,7 +104,7 @@ export function createFilmGull() {
   }
 
   const S = THREE.MathUtils.smoothstep, L = THREE.MathUtils.lerp;
-  let appear = 0;
+  let appear = 0, swayT = 0, scrubPos = 0; // scrubPos: the frame of the turn on screen, which chases the scroll at a gentle speed
   const tmp = new THREE.Vector3(), right = new THREE.Vector3(), shDir = new THREE.Vector3();
 
   return {
@@ -106,6 +112,8 @@ export function createFilmGull() {
     /** True once the clips are loading fine (until then the 3D bird stays in view). */
     get ready() { return front.ok && !front.failed; },
     get failed() { return front.failed; },
+    /** True once every clip has loaded (or given up), so the tour never starts on a half-loaded gull. */
+    get allLoaded() { return generatedLoaded || clips.every((c) => c.ok || c.failed); },
     /**
      * Places and plays the gull. pos: where the bird is; perchTop: the top of the landing post;
      * film: the scroll position; roll: banking; tintColor: light on the bird; hazeColor: the air around it.
@@ -119,7 +127,11 @@ export function createFilmGull() {
       if (scrub.video.videoWidth) px.value.set(1 / (scrub.video.videoWidth * 0.5), 1 / scrub.video.videoHeight);
       if (hazeColor) haze.value.copy(hazeColor);
       // How much of each clip shows
-      const turnIn = S(film, 0.1, 0.14), turnOut = S(film, 0.68, 0.74);
+      // The turn only starts once the opening clip has finished flapping and settled into its glide, so the hand-over
+      // between the two clips happens on the same pose. (A fast scroller isn't held back past the first island.)
+      if (film < 0.03 && front.done) { replayFront(); scrubPos = 0; }
+      const frontGate = !front.ok || front.failed ? 1 : Math.max(front.done ? 1 : 0, S(film, 0.85, 0.95));
+      const turnIn = S(film, 0.1, 0.14) * frontGate, turnOut = S(film, 0.9, 0.98);
       let wFront = 1 - turnIn;
       let wScrub = turnIn * (1 - turnOut);
       let wRear = Math.max(0, 1 - wFront - wScrub);
@@ -128,7 +140,13 @@ export function createFilmGull() {
       if (!rear.ok) { wFront += wRear; wRear = 0; }
       appear = Math.min(1, appear + dt / 0.8); // the gull fades in the first time it's shown
       // Which frame of the take
-      if (film < 1) seek(L(TURN[0], TURN[1], S(film, 0.12, 0.7)));
+      // The bank is spread over the whole approach to the first island, and the frame on screen never advances faster
+      // than about half the footage's own speed, however quickly the page is scrolled: slow and graceful
+      if (film < 1.05) {
+        const target = L(TURN[0], TURN[1], S(film, 0.12, 0.9)), maxStep = 12 * dt;
+        scrubPos += Math.max(-maxStep * 2, Math.min(maxStep, target - scrubPos));
+        seek(scrubPos);
+      }
       if (wFront > 0.001) runLoop(front, dt); else pauseLoop(front);
       if (wRear > 0.001) runLoop(rear, dt); else pauseLoop(rear);
       // Card size: the gull with spread wings fills most of its card; it eases off the screen at the end
@@ -143,6 +161,13 @@ export function createFilmGull() {
         c.mesh.rotateZ(-roll * 0.6);
         c.mesh.scale.setScalar(size);
         c.mesh.position.copy(pos);
+        // While it holds the glide, the gull drifts a little: a slow bob and a gentle roll, fading as the turn begins
+        if (i === 0 && front.done) {
+          swayT += dt;
+          const k = (1 - S(film, 0.1, 0.14)) * size / 13;
+          c.mesh.rotateZ(Math.sin(swayT * 0.8) * 0.03 * k);
+          c.mesh.translateY(Math.sin(swayT * 1.1) * 0.14 * k);
+        }
       });
     },
   };

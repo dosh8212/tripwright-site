@@ -167,9 +167,21 @@ function setupGear() {
     if (Math.abs(e.deltaY) < 1) return;
     if (step(Math.sign(e.deltaY))) { owner = 'gear'; e.preventDefault(); } else owner = 'page';
   }, { passive: false });
+  // Phones: swipe left for the next island, right to go back, one notch per swipe (a mostly sideways, quick flick)
+  let sx = 0, sy = 0, st = 0, tracking = false;
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || e.target.closest('input, textarea, select, [contenteditable]')) { tracking = false; return; }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = performance.now(); tracking = true;
+  }, { passive: true });
+  window.addEventListener('touchend', (e) => {
+    if (!tracking) return; tracking = false;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (performance.now() - st > 700 || Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    step(dx < 0 ? 1 : -1);
+  }, { passive: true });
   window.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
-    const dir = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1, ' ': e.shiftKey ? -1 : 1 }[e.key];
+    const dir = { ArrowDown: 1, PageDown: 1, ArrowRight: 1, ArrowUp: -1, PageUp: -1, ArrowLeft: -1, ' ': e.shiftKey ? -1 : 1 }[e.key];
     if (dir && step(dir)) e.preventDefault();
   });
 }
@@ -252,43 +264,66 @@ function frameFor(world, film, k) {
   const wide = window.innerWidth >= 900;
   const hero = Math.max(0, 1 - film * 1.6);
   const tx = wide ? 0.17 + 0.06 * hero : 0;
-  const ty = wide ? 0 : 0.06 * hero - 0.17 * (1 - hero);
+  const ty = wide ? 0 : 0.06 * hero - 0.15 * (1 - hero);
   frame.x += (tx - frame.x) * k; frame.y += (ty - frame.y) * k;
   world.setFrame(frame.x, frame.y);
 }
 
-const FLY_SPEED = 0.85; // film units (islands) per second, at most
+/* Turning the phone between portrait and landscape changes every beat's height, so the same scroll position would mean a different
+   place in the film and the gull would jump forward or back. So when the window's shape changes, the film is held where it was
+   and the scroll position is moved to match once the new layout has settled. */
+let holdFilm = null, holdTimer = 0, lastW = window.innerWidth, lastH = window.innerHeight, stableFilm = 0;
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  const shaped = w !== lastW || Math.abs(h - lastH) > lastH * 0.25; // not the address bar sliding away
+  lastW = w; lastH = h;
+  if (!shaped || !beats.length) return;
+  if (holdFilm === null) holdFilm = stableFilm;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => {
+    const f = Math.max(0, Math.min(holdFilm, beats.length - 0.0001)), i = Math.floor(f), b = beats[i];
+    const span = Math.max(1, b.offsetHeight - window.innerHeight);
+    window.scrollTo({ top: b.offsetTop + (f - i) * span, behavior: 'instant' });
+    holdFilm = null;
+  }, 320);
+});
+
+const FLY_SPEED = 0.78; // film units (islands) per second, at most
 
 async function startFilm() {
   root.classList.add('film');
   splitHeadings();
   makeEnroute();
+  root.classList.add('loading'); // holds the page still, with a small note, until the scene is fully in
   let world;
   try {
     const mod = await import('./world.js');
     world = mod.createWorld(canvas);
   } catch (e) {
-    root.classList.remove('film');
+    root.classList.remove('film', 'loading');
     return;
   }
   window.addEventListener('resize', () => { world.resize(); });
+  if (world.ready) await world.ready; // shaders compiled off the main thread before the first frame
+  if (world.loaded) await world.loaded; // models and the gull's clips are in, so the tour never stutters as things pop in
   addNotches();
   const sound = await setupSound();
   let film = targetFilm(), last = performance.now(), first = true;
   const loop = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    const want = targetFilm();
+    const want = holdFilm !== null ? holdFilm : targetFilm();
+    if (holdFilm === null) stableFilm = want;
     // Smooth, unhurried catch-up like a camera on rails: eases in and out, and never flies faster than
     // about one island a second on a single step, so a notch-to-notch jump plays as the gull's whole flight
-    const step = (want - film) * (1 - Math.exp(-dt * 3.2));
-    const cap = Math.max(FLY_SPEED, Math.abs(want - film) * 0.9) * dt; // long jumps (the island rail) go quicker
+    const step = (want - film) * (1 - Math.exp(-dt * 2.7));
+    const cap = Math.max(FLY_SPEED, Math.abs(want - film) * 0.85) * dt; // long jumps (the island rail) go quicker
     film += Math.max(-cap, Math.min(cap, step));
     if (Math.abs(want - film) < 0.0005) film = want;
     frameFor(world, film, first ? 1 : 1 - Math.exp(-dt * 4));
     world.render(film, dt);
     sound.update(film);
     updatePanels(film, want);
-    if (first) { first = false; root.classList.add('ready'); }
+    if (first) { first = false; root.classList.add('ready'); root.classList.remove('loading'); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

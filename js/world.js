@@ -8,7 +8,12 @@ import { seabed } from './terrain.js';
 import { createPost } from './post.js';
 import { createFilmGull } from './film-gull.js';
 import { dressIslands } from './scanned.js';
-import { makeParticles } from './particles.js';
+import { makeParticles, makeShore } from './particles.js';
+import { makeRipples } from './ripples.js';
+import { makeFish } from './fish.js';
+import { enablePCSS } from './pcss.js';
+import { enableAerialPerspective } from './atmosphere.js';
+import { wind, skyRim } from './surface.js';
 import { NOISE } from './glsl.js';
 
 /* Sky for each stop: zenith, horizon, sun colour, sun height (radians), night amount. */
@@ -19,7 +24,7 @@ const SKIES = [
   { top: 0x4fa0d8, hor: 0xe6f4ea, sun: 0xfff1c8, elev: 0.6, night: 0 },     // snapshot key: afternoon
   { top: 0x5a7fc0, hor: 0xffc98a, sun: 0xffb46b, elev: 0.2, night: 0 },     // twin isles: golden hour
   { top: 0x3b3f7a, hor: 0xff8a66, sun: 0xff6f4a, elev: 0.03, night: 0.3 },  // harbor isle: sunset
-  { top: 0x050c1f, hor: 0x1d2f57, sun: 0x9fb4ff, elev: -0.3, night: 1 },    // lighthouse rock: night
+  { top: 0x0d1c42, hor: 0x2e4b84, sun: 0x9fb4ff, elev: -0.3, night: 1 },    // lighthouse rock: night
   { top: 0x3c5d9a, hor: 0xffb88c, sun: 0xffcf9e, elev: 0.08, night: 0.25 }, // home port: next dawn
 ];
 
@@ -47,15 +52,16 @@ function cloudTexture() {
 }
 
 /** Sky dome: gradient from horizon to zenith, sun disc and glow. */
-function makeSky() {
+function makeSky(mobile) {
+  const CS = mobile ? 6 : 10; // cloud march steps
   const uniforms = {
     top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() },
-    sunDir: { value: new THREE.Vector3(0, 0.3, -1).normalize() }, night: { value: 0 }, time: { value: 0 },
+    sunDir: { value: new THREE.Vector3(0, 0.3, -1).normalize() }, night: { value: 0 }, time: { value: 0 }, moonDir: { value: new THREE.Vector3(-200, 300, -400).normalize() },
   };
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), new THREE.ShaderMaterial({
     uniforms, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-    fragmentShader: `uniform vec3 top, hor, sunCol, sunDir; uniform float night, time; varying vec3 vDir;
+    fragmentShader: `uniform vec3 top, hor, sunCol, sunDir, moonDir; uniform float night, time; varying vec3 vDir;
       ${NOISE}
       void main(){
         float h = max(vDir.y, 0.);
@@ -63,13 +69,39 @@ function makeSky() {
         col = mix(col, hor * .8, smoothstep(0., -.08, vDir.y));
         float s = max(dot(vDir, sunDir), 0.);
         col += sunCol * (pow(s, 900.) * 3. + pow(s, 24.) * .45 * (1. - night * .6) + pow(s, 5.) * .08 * (1. - night));
-        // thin high cloud: procedural noise stretched along the horizon, lit on the sun's side and warmed by it
-        if (vDir.y > .02) {
-          vec2 cp = vDir.xz / (vDir.y + .22) * 2.2 + time * vec2(.004, .0015);
-          float cl = fbm3(cp * vec2(1., 2.2)) * .8 + fbm3(cp * 3.7) * .3;
-          float cov = smoothstep(.62, .95, cl) * smoothstep(.02, .22, vDir.y) * (1. - night * .8);
-          vec3 cc = mix(hor, vec3(1.), .55) * (.8 + pow(s, 6.) * 1.2) + sunCol * pow(s, 3.) * .25;
-          col = mix(col, cc, cov * .55);
+        float mm = max(dot(vDir, moonDir), 0.);
+        col += vec3(.81, .86, 1.) * (pow(mm, 1800.) * 5. + pow(mm, 60.) * .16 + pow(mm, 8.) * .035 + pow(mm, 2.2) * .012) * night; // the disc, its halo and a wide wash of moonlit sky
+        // Volumetric haze: a sunlit veil low over the horizon, brightest looking toward the sun
+        float hz = pow(1. - clamp(vDir.y, 0., 1.), 6.);
+        col += (sunCol * (pow(s, 4.) * .55 + .06) + hor * .1) * hz * (1. - night * .85) * smoothstep(-.1, .1, sunDir.y);
+        // Volumetric clouds: march through a slab of cloud, lighting each step by how much cloud lies between it
+        // and the sun (so edges toward the sun glow and bellies darken), with silver-lining forward scattering
+        if (vDir.y > .012) {
+          float t0 = 1400. / vDir.y, t1 = 2300. / vDir.y, dt = (t1 - t0) / ${CS}.0, T = 1.;
+          float jit = hash12(gl_FragCoord.xy), g = .6, cs = dot(vDir, sunDir);
+          float hg = (1. - g * g) / pow(1. + g * g - 2. * g * cs, 1.5) * .0796;
+          float phase = mix(.08, hg, .55);
+          vec3 sunC = sunCol * (1. - night * .92), cl = vec3(0.);
+          for (int i = 0; i < ${CS}; i++) {
+            float f = (float(i) + .5) / ${CS}.0;
+            vec3 p = vDir * (t0 + (float(i) + jit) * dt) + vec3(time * 9., 0., time * 3.);
+            float prof = smoothstep(0., .22, f) * smoothstep(1., .5, f);
+            float den = smoothstep(.52, .86, fbm3(p.xz * .0011 + p.y * .0006) * .8 + fbm3(p.xz * .0042) * .3) * prof;
+            if (den < .01) continue;
+            // light march toward the sun
+            float tl = 0.;
+            for (int k = 1; k <= 2; k++) {
+              vec3 q = p + sunDir * 260. * float(k);
+              tl += smoothstep(.52, .86, fbm3(q.xz * .0011 + q.y * .0006) * .8 + fbm3(q.xz * .0042) * .3);
+            }
+            float lit = exp(-tl * 1.5) + .12 * exp(-tl * .4);
+            vec3 amb = mix(hor, top, f) * .55 + vec3(.05);
+            vec3 sc = sunC * lit * phase * 11. + amb * (1. - night * .75);
+            float a = 1. - exp(-den * dt * .0026);
+            cl += T * a * sc; T *= 1. - a;
+          }
+          float fadeH = smoothstep(.012, .14, vDir.y);
+          col = mix(col, col * T + cl, fadeH);
         }
         gl_FragColor = vec4(col, 1.);
         #include <tonemapping_fragment>
@@ -130,14 +162,15 @@ function makeRoute() {
 export function createWorld(canvas) {
   const mobile = Math.min(window.innerWidth, window.innerHeight) < 700;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.6 : 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
-  // Soft shadows: on a computer the shadow map is blurred (variance shadows) so edges fade out like real sunlight;
-  // phones keep the cheaper filtered kind. The map is drawn once per frame, in the first pass, and reused.
-  renderer.shadowMap.type = mobile ? THREE.PCFSoftShadowMap : THREE.VSMShadowMap;
+  // Soft shadows (PCSS, js/pcss.js): sharp at the contact point, wider the farther a shadow falls. The shadow
+  // map is drawn once per frame, in the first pass, and reused by the others.
+  renderer.shadowMap.type = enablePCSS(mobile) ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  enableAerialPerspective(); // distance haze with a cool shift, before any material compiles
   // What lies under the water (seabed, island slopes), drawn first so the sea can show it through
   const under = new THREE.WebGLRenderTarget(4, 4, { depthTexture: new THREE.DepthTexture(4, 4), samples: 0 });
   const underScale = mobile ? 0.6 : 1;
@@ -151,8 +184,11 @@ export function createWorld(canvas) {
   scene.fog = new THREE.Fog(0xffffff, 260, 1500);
   const camera = new THREE.PerspectiveCamera(55, 1, 1, 6000);
 
-  const sky = makeSky(); scene.add(sky.mesh);
-  const ocean = makeOcean(mobile); scene.add(ocean.mesh);
+  const sky = makeSky(mobile); scene.add(sky.mesh);
+  const ripples = makeRipples(mobile); // a small shallow-water simulation: splashes spread as real rings
+  const ocean = makeOcean(mobile, ripples); scene.add(ocean.mesh);
+  const fish = makeFish(ISLANDS.flatMap((c, i) => [{ center: c, radius: 36, count: i === 5 ? 14 : 24 }, { center: c, radius: 50, count: 16 }]), mobile); scene.add(fish.group);
+  fish.onSplash = (x, z, k) => ripples.splash(x, z, k * 1.6, 1.8);
   ocean.uniforms.calmAt.value.forEach((v, i) => v.set(ISLANDS[i].x, ISLANDS[i].z)); // sheltered water round each island
   const stars = makeStars(); scene.add(stars);
   const clouds = makeClouds(); scene.add(clouds.group);
@@ -161,10 +197,10 @@ export function createWorld(canvas) {
   // HDRI sky lighting: the procedural sky (with its sun, haze and clouds) is baked into a prefiltered environment
   // map that lights every surface and gives the shiny ones something to reflect. Rebuilt as the sky changes.
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envSky = makeSky(), envScene = new THREE.Scene(); envScene.add(envSky.mesh);
+  const envSky = makeSky(true), envScene = new THREE.Scene(); envScene.add(envSky.mesh);
   let envRT = null, envFilm = -9, envAge = 99;
   function updateEnv(film, force) {
-    if (!force && (Math.abs(film - envFilm) < 0.06 || ++envAge < 8)) return;
+    if (!force && (Math.abs(film - envFilm) < (mobile ? 0.12 : 0.06) || ++envAge < (mobile ? 20 : 8))) return;
     envFilm = film; envAge = 0;
     ['top', 'hor', 'sunCol', 'sunDir'].forEach((k) => envSky.uniforms[k].value.copy(sky.uniforms[k].value));
     envSky.uniforms.night.value = sky.uniforms.night.value;
@@ -183,7 +219,21 @@ export function createWorld(canvas) {
     const g = build(); g.position.copy(ISLANDS[i]); g.rotation.y = i * 1.7; scene.add(g); return g;
   });
 
-  const bird = createBird(); bird.scale.setScalar(1.15); scene.add(bird);
+  // Emitters for shore spray and fog: points along each island's waterline (the ground mesh vertices at sea level)
+  islands.forEach((g) => g.updateMatrixWorld(true));
+  const shoreEmit = [];
+  islands.forEach((g) => {
+    const pa = g.children[0].geometry.attributes.position, pts = [];
+    for (let i = 0; i < pa.count; i += 3) if (Math.abs(pa.getY(i)) < 0.35) pts.push(i);
+    for (let k = 0; k < Math.min(pts.length, 70); k++) {
+      const i = pts[Math.floor((k / 70) * pts.length)];
+      shoreEmit.push(g.localToWorld(new THREE.Vector3(pa.getX(i), 0, pa.getZ(i))));
+    }
+  });
+  const shore = makeShore(shoreEmit, mobile); scene.add(shore.points);
+  // The gull is the one built in code (js/bird.js, high-poly with grown feathers). ?gull=filmed (or #filmed-gull) brings back the earlier filmed one.
+  const generatedGull = !(/[?&]gull=filmed/.test(location.search) || location.hash === '#filmed-gull');
+  const bird = createBird(generatedGull ? (mobile ? 1 : 2) : 0); bird.scale.setScalar(1.15); scene.add(bird);
   bird.traverse((m) => { if (m.isMesh) m.castShadow = true; });
   const route = makeRoute();
   // Landing: after circling Home Port the gull glides down onto the last post of its dock
@@ -192,14 +242,20 @@ export function createWorld(canvas) {
   const LAND_FROM = 7.4;
   // The filmed gull (cut out of the AI video) flies in place of the 3D one once its clips load.
   // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
-  const filmGull = createFilmGull(); scene.add(filmGull.group);
-  dressIslands(islands); // scanned palms, rocks and buildings, loaded nearest-first
+  // ?gull=generated (or #generated-gull) flies the gull built in code (js/bird.js) instead of the filmed one
+  const filmGull = generatedGull ? { group: new THREE.Group(), ready: false, failed: true, allLoaded: true, update() {} } : createFilmGull(); scene.add(filmGull.group);
+  const lowPlants = []; // ferns and bushes: too small to show in the sea's mirror image, so that pass skips them
+  const dressed = dressIslands(islands).catch(() => false);
+  dressed.then(() => islands.forEach((g) => g.traverse((o) => { if (o.isInstancedMesh && o.count >= 24) lowPlants.push(o); }))); // scanned palms, rocks and buildings, loaded nearest-first
   const floaters = [], tmpV = new THREE.Vector3(), tmpSize = new THREE.Vector2();
   islands.forEach((g) => g.traverse((o) => { if (o.userData.role === 'boat') floaters.push({ o, base: -0.1 }); }));
   // Final shot: Home Port seen from the sea side of its boat, dock and houses behind
   const boatW = islands[6].localToWorld(new THREE.Vector3(-7, 0.6, 33));
   const finOut = new THREE.Vector3().subVectors(boatW, ISLANDS[6]).setY(0).normalize();
-  const finCam = boatW.clone().addScaledVector(finOut, 22).addScaledVector(new THREE.Vector3(-finOut.z, 0, finOut.x), 7).add(new THREE.Vector3(0, 5, 0));
+  const finSide = new THREE.Vector3(-finOut.z, 0, finOut.x), finCam = new THREE.Vector3();
+  let pull = 1; // how far the camera backs off on a tall screen, so the same width of sea and island fits as on a wide one
+  const setFinCam = () => finCam.copy(boatW).addScaledVector(finOut, 22 * pull).addScaledVector(finSide, 7 * pull).add(new THREE.Vector3(0, 5 + 2 * (pull - 1), 0));
+  setFinCam();
   const finLook = boatW.clone().lerp(ISLANDS[6], 0.4).setY(3.5);
   const perchTop = perch.clone().add(new THREE.Vector3(0, -1.15, 0));
   const gullTint = new THREE.Color();
@@ -213,6 +269,8 @@ export function createWorld(canvas) {
   bird.traverse((m) => { if (m.isMesh) { m.material.colorWrite = false; m.material.depthWrite = false; } });
   let birdFallback = false;
 
+  const tmpDir = new THREE.Vector3(), tmpUp = new THREE.Vector3(0, 1, 0), tmpMoon = new THREE.Vector3();
+  let golden = 0;
   const state = { time: 0, camPos: new THREE.Vector3(-30, 140, 190), look: new THREE.Vector3(0, 90, 0), roll: 0, lastTan: new THREE.Vector3(0, 0, -1), frameX: 0, frameY: 0 };
   const sunCol = new THREE.Color(), horCol = new THREE.Color(), topCol = new THREE.Color();
 
@@ -242,26 +300,55 @@ export function createWorld(canvas) {
     sky.uniforms.sunDir.value.copy(dir); sky.uniforms.night.value = night;
     const o = ocean.uniforms;
     o.top.value.copy(topCol); o.hor.value.copy(horCol); o.sunCol.value.copy(sunCol);
-    o.sunDir.value.copy(dir); o.fogCol.value.copy(horCol); o.night.value = night;
+    o.sunDir.value.copy(dir); o.moonDir.value.copy(moon.position).normalize(); o.fogCol.value.copy(horCol); o.night.value = night;
     seabed.sun.value = Math.max(0, Math.sin(elev) + 0.1) * (1 - night);
     scene.fog.color.copy(horCol);
-    sun.color.copy(sunCol); sun.intensity = Math.max(0, Math.sin(elev) + 0.15) * 2.6 * (1 - night);
+    skyRim.value.copy(horCol).lerp(topCol, 0.55).multiplyScalar(1 - night * 0.6);
+    // Golden hour: when the sun is low its light turns deep amber and a little stronger, and its warmth bounces back up
+    golden = (1 - THREE.MathUtils.smoothstep(elev, 0.1, 0.5)) * THREE.MathUtils.smoothstep(elev, -0.05, 0.06) * (1 - night);
+    sunCol.lerp(tmpA.setHex(0xff9a40), golden * 0.4);
+    sun.color.copy(sunCol); sun.intensity = Math.max(0, Math.sin(elev) + 0.15) * 2.6 * (1 - night) * (1 + golden * 0.25);
+    // Bounced light: the ground colour of the sky light is sunlit sand and sea, not a fixed blue
+    hemi.groundColor.setHex(0x2a6f8a).lerp(tmpB.setHex(0xe6cfa0), 0.5).multiply(tmpA.copy(sunCol).lerp(tmpB.setHex(0xffffff), 0.35)).multiplyScalar(0.35 + 0.65 * (1 - night));
     // Shadows cover the island in view (or the bird at departure)
     const focus = film >= 1 ? ISLANDS[Math.min(Math.floor(film + 0.45), 7) - 1] || ISLANDS[6] : state.look;
-    sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(dir.y > 0.05 ? dir : new THREE.Vector3(0, 1, 0), 300);
-    hemi.color.copy(topCol).lerp(new THREE.Color(0xffffff), 0.5); hemi.intensity = 0.3 + (1 - night) * 0.4; // the sky map (below) supplies the rest of the ambient light
-    moon.intensity = night * 0.9;
+    // Moonlight: as night falls the shadow-casting light becomes the moon, so trees and buildings throw soft, cool shadows by moonlight
+    const mw = THREE.MathUtils.smoothstep(night, 0.3, 0.7);
+    sun.target.position.copy(focus);
+    tmpDir.copy(dir.y > 0.05 ? dir : tmpUp).lerp(tmpMoon.copy(moon.position).normalize(), mw).normalize();
+    sun.position.copy(focus).addScaledVector(tmpDir, 300);
+    sun.color.lerp(tmpA.setHex(0x9db8ff), mw); sun.intensity = THREE.MathUtils.lerp(sun.intensity, night * 1.9, mw);
+    hemi.color.copy(topCol).lerp(new THREE.Color(0xffffff), 0.5); hemi.intensity = 0.3 + (1 - night) * 0.4 + night * 0.55; // the sky map (below) supplies the rest of the ambient light
+    moon.intensity = night * (2.6 - 1.7 * mw); // the shadow light carries most of the moonlight at night; this one adds cool fill
     stars.material.opacity = Math.max(0, night - 0.1) * 1.1;
     clouds.mats.forEach((m) => { m.color.copy(horCol).lerp(new THREE.Color(0xffffff), 0.6 - night * 0.5); });
     return night;
   }
 
+  // Keeps the motion fluid: if frames keep taking too long (a slow phone or a busy laptop), the drawing resolution steps down,
+  // and past the second step the sea's ray-marched refraction is switched off, until the page holds a steady pace
+  const basePR = Math.min(window.devicePixelRatio, mobile ? 1.6 : 2), LEVELS = [1, 1, 0.82, 0.68, 0.56];
+  let shadowTick = 0, fxOn = true, qLevel = 0, slowT = 0, sinceChange = 0, frames = 0;
+  function adapt(dt) {
+    frames++; sinceChange += dt;
+    if (frames < 60) return; // ignore start-up
+    slowT = dt > 0.022 ? slowT + dt : Math.max(0, slowT - dt * 0.5);
+    if (slowT > 0.8 && qLevel < LEVELS.length - 1 && sinceChange > 1.2) {
+      qLevel++; slowT = 0; sinceChange = 0;
+      renderer.setPixelRatio(basePR * LEVELS[qLevel]);
+      // first the extras go (the sea's ray-marched refraction, the fish, the ripple simulation), then the resolution steps down
+      fxOn = qLevel < 1; ocean.uniforms.rmOn.value = fxOn ? 1 : 0; fish.group.visible = fxOn;
+      if (LEVELS[qLevel] !== LEVELS[qLevel - 1]) resize();
+    }
+  }
+
   /** Draws one frame. film: 0..8, dt: seconds since last frame. */
   function render(film, dt) {
     state.time += dt;
+    adapt(dt);
     const night = applySky(film);
     updateEnv(film, !envRT);
-    sky.uniforms.time.value = state.time;
+    sky.uniforms.time.value = state.time; wind.time.value = state.time;
     ocean.uniforms.time.value = state.time;
     seabed.time.value = state.time;
 
@@ -274,7 +361,7 @@ export function createWorld(canvas) {
     const seaward = new THREE.Vector3().subVectors(perch, ISLANDS[6]).setY(0).normalize();
     // Bank into turns: compare heading with last frame's heading.
     const turn = state.lastTan.x * tan.z - state.lastTan.z * tan.x;
-    state.roll = THREE.MathUtils.lerp(state.roll, THREE.MathUtils.clamp(-turn * 40, -0.7, 0.7), 0.08) * (1 - land);
+    state.roll = THREE.MathUtils.lerp(state.roll, THREE.MathUtils.clamp(-turn * 40, -0.7, 0.7), 1 - Math.exp(-dt * 5)) * (1 - land);
     state.lastTan.copy(tan);
     const base = pos.clone(); // where the camera stays once the gull heads off
     bird.position.copy(pos);
@@ -308,11 +395,11 @@ export function createWorld(canvas) {
     const near = film >= 7 ? THREE.MathUtils.smoothstep(film - 7, 0, 0.3)
       : film >= 1 ? Math.sin(Math.PI * Math.min(local / 0.55, 1)) : 0;
     const island = film >= 1 ? ISLANDS[Math.min(Math.floor(film), 7) - 1] : null;
-    const back = film < 1 ? 26 : 22, up = film < 1 ? 7 : 3.5;
+    const back = (film < 1 ? 26 : 22) * pull, up = (film < 1 ? 7 : 3.5) * (1 + (pull - 1) * 0.6);
     const want = base.clone().addScaledVector(tan, -back).add(new THREE.Vector3(0, up, 0));
     if (island) {
       const out = new THREE.Vector3().subVectors(base, island).setY(0).normalize();
-      want.addScaledVector(out, 18 * near).add(new THREE.Vector3(0, 1.5 * near, 0));
+      want.addScaledVector(out, 18 * near * pull).add(new THREE.Vector3(0, 1.5 * near * pull, 0));
     }
     const lookAt = pos.clone().addScaledVector(tan, 10);
     if (film < 1) lookAt.y += 8 * (1 - film);
@@ -321,7 +408,7 @@ export function createWorld(canvas) {
     if (facing > 0) {
       const flat = tan.clone().setY(0).normalize();
       const dir = flat.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI * (1 - facing) + 0.45 * facing);
-      const orbit = pos.clone().addScaledVector(dir, THREE.MathUtils.lerp(26, 13, facing)).add(new THREE.Vector3(0, THREE.MathUtils.lerp(7, 3.2, facing), 0));
+      const orbit = pos.clone().addScaledVector(dir, THREE.MathUtils.lerp(26, 13, facing) * pull).add(new THREE.Vector3(0, THREE.MathUtils.lerp(7, 3.2, facing) * pull, 0));
       want.lerp(orbit, Math.min(1, facing * 1.6));
       lookAt.lerp(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), facing);
     }
@@ -329,7 +416,7 @@ export function createWorld(canvas) {
     // Then the camera settles on Home Port with its boat and dock, the gull long gone
     want.lerp(finCam, fin); lookAt.lerp(finLook, fin);
     if (away > 0) lookAt.lerp(pos.clone().lerp(finLook, 0.35), 0.8 * S(away, 0.35, 0.9)); // tip the view up after it as it climbs
-    const k = 1 - Math.pow(0.0015, dt);
+    const k = 1 - Math.pow(0.008, dt); // a gentle follow: the camera trails the gull and eases through each turn
     state.camPos.lerp(want, k);
     state.look.lerp(lookAt, k);
     camera.position.copy(state.camPos);
@@ -346,15 +433,26 @@ export function createWorld(canvas) {
       o.position.y = base + h;
       o.rotation.set(Math.atan2(side - h, 1.2) * 0.8, o.rotation.y, -Math.atan2(ahead - h, 1.2) * 0.8);
     });
+    // Fish, and the ripple simulation: it sits over the island the gull is nearest, and the gull's low pass and the boats stir it
+    fish.focus = bird.position;
+    if (fxOn) fish.update(state.time, night);
+    { let bi = 0, bd = 1e9; ISLANDS.forEach((c, i) => { const d = Math.hypot(c.x - bird.position.x, c.z - bird.position.z); if (d < bd) { bd = d; bi = i; } });
+      if (fxOn) ripples.recentre(ISLANDS[bi].x, ISLANDS[bi].z, renderer); else ripples.recentre(1e7, 1e7, renderer);
+      if (fxOn && bird.position.y < 7 && film < 7.6 && Math.random() < dt * 9) ripples.splash(bird.position.x + (Math.random() - 0.5) * 3, bird.position.z + (Math.random() - 0.5) * 3, 0.12 * (1 - bird.position.y / 7), 1.4);
+      if (fxOn) floaters.forEach(({ o }) => { if (Math.random() < dt * 1.5) { o.getWorldPosition(tmpV); ripples.splash(tmpV.x + (Math.random() - 0.5) * 1.5, tmpV.z + (Math.random() - 0.5) * 1.5, 0.15, 1.2); } });
+      if (fxOn) ripples.step(renderer, dt); }
     clouds.group.children.forEach((c, i) => { c.material.opacity = c.userData.base * (i < 70 ? THREE.MathUtils.clamp(1.4 - film * 1.2, 0, 1) : 1); });
     const bufH = renderer.getDrawingBufferSize(tmpSize).y;
     const du = dust.uniforms;
     du.time.value = state.time; du.sunDir.value.copy(sky.uniforms.sunDir.value); du.sunCol.value.copy(sunCol); du.horCol.value.copy(horCol);
     du.night.value = night; du.cam.value.copy(camera.position); du.scale.value = camera.projectionMatrix.elements[5] * bufH * 0.5;
     du.amount.value = 1 - 0.5 * night;
+    const su = shore.uniforms;
+    su.time.value = state.time; su.cam.value.copy(camera.position); su.scale.value = du.scale.value; su.night.value = night;
+    su.sunDir.value.copy(du.sunDir.value); su.sunCol.value.copy(sunCol); su.horCol.value.copy(horCol);
     // Pass 0: the mirror image for the sea (also draws this frame's shadow map)
     ocean.mesh.position.set(camera.position.x, 0, camera.position.z);
-    ocean.mesh.visible = false; dust.points.visible = false;
+    ocean.mesh.visible = false; dust.points.visible = false; shore.points.visible = false; stars.visible = false; // the water mirrors the moon only, not the stars
     camera.getWorldDirection(reflDir);
     reflCam.position.set(camera.position.x, -camera.position.y, camera.position.z);
     reflUp.set(0, 1, 0).applyQuaternion(camera.quaternion); reflUp.y *= -1; reflCam.up.copy(reflUp);
@@ -363,22 +461,25 @@ export function createWorld(canvas) {
     reflCam.updateMatrixWorld();
     reflVP.multiplyMatrices(reflCam.projectionMatrix, reflCam.matrixWorldInverse);
     ocean.uniforms.reflVP.value.copy(reflVP);
-    renderer.shadowMap.needsUpdate = true;
+    // the shadow map is redrawn every second frame (every third on phones): the sun barely moves between them
+    renderer.shadowMap.needsUpdate = (++shadowTick % (mobile ? 3 : 2)) === 0 || shadowTick < 4;
+    lowPlants.forEach((o) => { o.visible = false; });
     renderer.clippingPlanes = [reflPlane];
     renderer.setRenderTarget(refl);
     renderer.render(scene, reflCam);
-    renderer.clippingPlanes = [];
+    lowPlants.forEach((o) => { o.visible = true; });
+    renderer.clippingPlanes = []; stars.visible = true;
     // Pass 1: everything except sea, sky and clouds into a texture; pass 2: the full scene
     ocean.mesh.visible = false; sky.mesh.visible = false; clouds.group.visible = false; stars.visible = false; filmGull.group.visible = false;
     // No haze under water (the sea adds its own), so push the fog away for this pass
     const fogNear = scene.fog.near, fogFar = scene.fog.far;
     scene.fog.near = 1e6; scene.fog.far = 2e6;
-    dust.points.visible = false;
+    dust.points.visible = false; shore.points.visible = false;
     renderer.setRenderTarget(under);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     scene.fog.near = fogNear; scene.fog.far = fogFar;
-    ocean.mesh.visible = true; dust.points.visible = true; sky.mesh.visible = true; clouds.group.visible = true; stars.visible = true; filmGull.group.visible = filmed;
+    ocean.mesh.visible = true; dust.points.visible = true; shore.points.visible = true; sky.mesh.visible = true; clouds.group.visible = true; stars.visible = true; filmGull.group.visible = filmed;
     renderer.setRenderTarget(post.target);
     renderer.render(scene, camera);
     // Where the sun sits on screen, for the light shafts
@@ -387,8 +488,8 @@ export function createWorld(canvas) {
     const inFront = camera.getWorldDirection(new THREE.Vector3()).dot(sd);
     const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sp.x), Math.abs(sp.y)), 0.9, 1.6);
     const vis = THREE.MathUtils.smoothstep(inFront, 0.1, 0.5) * onScreen * THREE.MathUtils.smoothstep(sd.y, -0.03, 0.06) * (1 - night);
-    post.setSun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, vis, night);
-    post.setMotion(under.depthTexture, camera, 1 + near * 0.8); // motion blur is strongest as the camera sweeps past an island
+    post.setSun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, vis, night, golden);
+    post.setMotion(under.depthTexture, camera, 0.12 + near * 0.08); // barely-there of blur as the camera sweeps past an island
     post.finish(dt);
   }
 
@@ -415,9 +516,18 @@ export function createWorld(canvas) {
     ocean.uniforms.tRefl.value = refl.texture; ocean.uniforms.reflOn.value = 1;
     ocean.uniforms.tScene.value = under.texture; ocean.uniforms.tDepth.value = under.depthTexture;
     camera.aspect = w / h;
-    camera.fov = w < h ? 68 : 55;
+    // Tall screen (a phone held upright): a wider lens and the camera backed off, so the islands fill the width
+    // the way they do on a wide screen instead of being cropped to a strip
+    camera.fov = w < h ? 88 : 55;
+    pull = w < h ? THREE.MathUtils.clamp(1 + (h / w - 1) * 0.55, 1, 1.7) : 1;
+    setFinCam();
     applyFrame();
   }
   resize();
-  return { render, resize, setFrame };
+  // Shaders compile in parallel in the background (where the browser allows) so the first frame doesn't freeze the page
+  const ready = (renderer.compileAsync ? renderer.compileAsync(scene, camera).catch(() => {}) : Promise.resolve()).then(() => new Promise((r) => setTimeout(r, 0)));
+  // Everything the tour needs: the models on every island and the gull's clips (or their failure), capped so a slow network never blocks the page for long
+  const gullLoaded = new Promise((r) => { const t = setInterval(() => { if (filmGull.allLoaded) { clearInterval(t); r(); } }, 120); });
+  const loaded = Promise.race([Promise.all([dressed, gullLoaded]), new Promise((r) => setTimeout(r, 20000))]);
+  return { render, resize, setFrame, ready, loaded, adaptedLevel: post.adaptedLevel };
 }

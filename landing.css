@@ -229,10 +229,29 @@ html.notched { scroll-snap-type: y mandatory; scroll-padding-top: 0; }
 @media (max-width: 899px) {
   .film .stick { align-content: end; padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
   .film .hero .stick { align-content: start; padding-top: calc(84px + env(safe-area-inset-top, 0px)); }
-  .film .panel { max-height: 62vh; overflow-y: auto; padding: 20px; }
-  .film .panel .also { display: none; }
-  .film .panel p, .film .ticks li { font-size: .94rem; }
-  .film .ticks li { margin: 6px 0; }
+  /* Small screens: the card is a compact strip along the bottom so the scene stays in view above it. It is
+     lighter glass (the island shows through), keeps just the headline, the first paragraph and three ticks,
+     and never grows past a third of the screen. */
+  .film .panel {
+    max-height: min(36vh, 300px); overflow: hidden; padding: 14px 16px; border-radius: 18px;
+    background: color-mix(in srgb, var(--glass) 78%, transparent);
+    -webkit-backdrop-filter: blur(10px) saturate(1.25); backdrop-filter: blur(10px) saturate(1.25);
+  }
+  .film .panel .also, .film .panel p ~ p, .film .ticks li:nth-child(n+4) { display: none; }
+  .film .panel h2 { font-size: clamp(1.25rem, 5.4vw, 1.6rem); margin-bottom: 8px; }
+  .film .panel .eyebrow { margin-bottom: 4px; font-size: .68rem; }
+  .film .panel p, .film .ticks li { font-size: .88rem; line-height: 1.38; }
+  .film .panel p { margin-bottom: 8px; }
+  .film .ticks li { margin: 4px 0; padding-left: 26px; }
+  .film .stick { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+/* Short screens (phones on their side): the card hugs the left edge, narrow, so the scene fills the rest */
+@media (max-height: 560px) and (orientation: landscape) {
+  .film .stick { grid-template-columns: minmax(0, 340px) 1fr; align-content: center; padding-top: 58px; padding-bottom: 10px; padding-left: max(14px, env(safe-area-inset-left)); }
+  .film .hero .stick { align-content: center; padding-top: 58px; }
+  .film .panel { max-height: 74vh; overflow-y: auto; padding: 12px 14px; }
+  .film .panel h1 { font-size: clamp(1.8rem, 6vw, 2.6rem); margin-bottom: 10px; }
+  .film .panel .also, .film .panel p ~ p { display: none; }
 }
 
 /* ---------- Support ---------- */
@@ -377,3 +396,16 @@ html.notched { scroll-snap-type: y mandatory; scroll-padding-top: 0; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* While the scene loads, the page stays put and a small note says so; scrolling starts once everything is in */
+.film.loading, .film.loading body { overflow: hidden; }
+.film.loading::after {
+  content: "Preparing the islands…"; position: fixed; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  z-index: 50; padding: 9px 18px; border-radius: 999px; font: 600 13px/1 system-ui, sans-serif; letter-spacing: .02em;
+  color: #fff; background: rgba(20, 40, 56, .55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  animation: prep 1.6s ease-in-out infinite;
+}
+@keyframes prep { 50% { opacity: .55; } }
+
+/* Sideways swipes belong to the tour (left = next island, right = back), so the page doesn't try to pan or select */
+.film.ready { touch-action: pan-y pinch-zoom; }

@@ -3,7 +3,8 @@
 // repeated ones (palms, ferns, rocks) are drawn as instances so dozens cost about as much as one.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/addons/GLTFLoader.js';
-import { enrichMaterial } from './surface.js';
+import { enrichMaterial, weatherMaterial, windPatch, alphaCut } from './surface.js';
+import { growPalm, growBush } from './fractal.js';
 
 const FILES = { palm: 'models/palm.glb', fern: 'models/fern.glb', rock: 'models/rock.glb', house: 'models/house.glb',
   lighthouse: 'models/lighthouse.glb', hut: 'models/hut.glb', bridge: 'models/bridge.glb', boat: 'models/boat.glb' };
@@ -16,7 +17,7 @@ const DRESS = [
   { palms: 18, ferns: 160, rocks: 8, flat: 0.7 },    // Twin Isles
   { palms: 8, ferns: 180, rocks: 8, flat: 0.6 },     // Harbor Isle
   { palms: 0, ferns: 30, rocks: 22, islet: true, flat: 1 }, // Lighthouse Rock
-  { palms: 20, ferns: 220, rocks: 8, flat: 0.55 },   // Home Port
+  { palms: 8, ferns: 110, rocks: 8, flat: 0.55 },    // Home Port
 ];
 
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
@@ -47,7 +48,9 @@ function instances(model, matrices) {
   model.parts.forEach((p) => {
     const im = new THREE.InstancedMesh(p.geometry, p.material, matrices.length);
     matrices.forEach((m, i) => im.setMatrixAt(i, tmp.multiplyMatrices(m, p.matrix)));
-    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    im.castShadow = true; im.receiveShadow = true;
+    im.computeBoundingSphere(); im.frustumCulled = true; // one island's worth of plants is skipped whenever it is out of view
+    if (p.depth) im.customDepthMaterial = p.depth; // leaf cut-outs cast cut-out shadows
     group.add(im);
   });
   return group;
@@ -88,11 +91,48 @@ function loadAll(loader, names, models) {
       g.scene.traverse((o) => {
         if (!o.isMesh) return;
         if (o.geometry.attributes.uv && !o.geometry.attributes.uv1) o.geometry.setAttribute('uv1', o.geometry.attributes.uv); // occlusion map reads uv1
-        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => enrichMaterial(mm, leafy
-          ? { sss: mm.alphaTest > 0 ? 0x9ad23c : 0x3f5a1a, normal: 0.35, ao: 0.6, repeat: 2 }
-          : { normal: k === 'rock' ? 0.9 : 0.5, repeat: k === 'rock' ? 4 : 3, rough: k === 'boat' ? 0.8 : 1 }));
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => {
+          enrichMaterial(mm, leafy
+            ? { sss: mm.alphaTest > 0 ? 0x9ad23c : 0x3f5a1a, normal: 0.35, ao: 0.6, repeat: 2, rim: 0.25 }
+            : { normal: k === 'rock' ? 0.9 : 0.5, repeat: k === 'rock' ? 4 : 3, rough: k === 'boat' ? 0.8 : 1, rim: k === 'rock' ? 0.1 : 0.4 });
+          // Procedural wood grain, plaster and weathering over the buildings, the port and the lighthouse
+          const kind = { house: 'plaster', lighthouse: 'plaster', hut: 'wood', bridge: 'wood', boat: 'wood' }[k];
+          if (kind) weatherMaterial(mm, kind, { minY: box.min.y, height: box.max.y - box.min.y }, 5 / Math.max(box.max.y - box.min.y, 1));
+        });
       });
-      models[k] = { scene: g.scene, parts: parts(g.scene), size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
+      if (leafy) g.scene.traverse((o) => { if (o.isMesh) (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => { if (mm.alphaTest > 0) alphaCut(mm); }); });
+      // The scan's palm fronds are yellow and brown: pull the crown (and the plants at its foot) most of the way to a natural palm green,
+      // keeping the scan's own light, dark and a little of its warmth, and settle the trunk to a weathered grey-brown
+      if (k === 'palm') {
+        g.scene.updateMatrixWorld(true);
+        const bMin = box.min.y, bH = Math.max(box.max.y - box.min.y, 0.001);
+        g.scene.traverse((o) => {
+          if (!o.isMesh) return;
+          (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => {
+            if (mm.userData.greened) return;
+            mm.userData.greened = true;
+            const mw = o.matrixWorld.clone(), prev = mm.onBeforeCompile, prevKey = mm.customProgramCacheKey ? mm.customProgramCacheKey() : '';
+            mm.onBeforeCompile = (sh, r) => {
+              if (prev) prev.call(mm, sh, r);
+              sh.uniforms.uPM = { value: mw }; sh.uniforms.uPB = { value: new THREE.Vector2(bMin, bH) };
+              sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uPM; uniform vec2 uPB; varying float vPH;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPH = ((uPM * vec4(position, 1.)).y - uPB.x) / uPB.y;');
+              sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPH;')
+                .replace('#include <map_fragment>', `#include <map_fragment>
+                { float lum = dot(diffuseColor.rgb, vec3(.3, .59, .11));
+                  float leafy = max(smoothstep(.6, .76, vPH), 1. - smoothstep(.08, .18, vPH));
+                  vec3 leaf = vec3(.21, .40, .12) * (.35 + lum * 2.1);
+                  vec3 trunk = vec3(lum) * vec3(1.12, .98, .82) * .85;
+                  diffuseColor.rgb = mix(mix(diffuseColor.rgb, trunk, .65), mix(diffuseColor.rgb, leaf, .74), leafy); }`);
+            };
+            mm.customProgramCacheKey = () => prevKey + 'palmgreen2';
+            mm.needsUpdate = true;
+          });
+        });
+      }
+      const pp = parts(g.scene);
+      if (leafy) pp.forEach((p) => (Array.isArray(p.material) ? p.material : [p.material]).forEach((mm) => windPatch(mm, p.geometry, { sway: k === 'palm' ? 0.022 : 0.018, flutter: mm.alphaTest > 0 ? 0.007 : 0 })));
+      models[k] = { scene: g.scene, parts: pp, size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
       res(next());
     }, undefined, () => res(next()));
   });
@@ -100,12 +140,16 @@ function loadAll(loader, names, models) {
 }
 
 /** Loads the models and dresses every island: plants and rocks as soon as they arrive, buildings after. */
+const PHONE = Math.min(window.innerWidth, window.innerHeight) < 700; // phones draw fewer plants
+
 export async function dressIslands(islands) {
   const loader = new GLTFLoader();
   const models = {};
   await loadAll(loader, NATURE, models);
   if (!models.palm || !models.rock) return false;
 
+  // Fractal palms and bushes, grown from recursion (js/fractal.js): a few variants, shared by every island
+  const fPalms = [1, 2, 3].map((n) => growPalm(n * 17)), fBushes = [1, 2, 3].map((n) => growBush(n * 29));
   const buildings = loadAll(loader, BUILDINGS, models); // downloads while the plants are placed
   const tools = islands.map((g, idx) => {
     const cfg = DRESS[idx], rand = rng(101 + idx * 37);
@@ -149,9 +193,15 @@ export async function dressIslands(islands) {
 
     // Palms (each model is a small group of date palms with plants at their feet)
     const palmH = models.palm.size.y;
-    g.add(instances(models.palm, scatter(cfg.palms, (y, f) => y > 1.3 && y < 7 && f > 0.8, 60, 22).map(([x, y, z]) => M(x, y - 0.3, z, (11 + rand() * 5) / palmH))));
+    // Half the palms are the scanned grove, half are grown fractal palms in three shapes
+    const palmSpots = scatter(Math.round(cfg.palms * (PHONE ? 0.7 : 1)), (y, f) => y > 1.3 && y < 7 && f > 0.8, 60, 22);
+    g.add(instances(models.palm, palmSpots.filter((_, i) => i % 2 === 0).map(([x, y, z]) => M(x, y - 0.3, z, (11 + rand() * 5) / palmH))));
+    fPalms.forEach((fp, v) => g.add(instances(fp, palmSpots.filter((_, i) => i % 2 === 1 && ((i >> 1) % 3) === v).map(([x, y, z]) => M(x, y - 0.25, z, 10 + rand() * 5)))));
     // Ferns carpeting the ground
-    if (models.fern) g.add(instances(models.fern, scatter(cfg.ferns, (y, f) => y > 1.1 && f > 0.5, 60, 12).map(([x, y, z]) => M(x, y - 0.15, z, 3.5 + rand() * 3.5))));
+    // (a quarter of them are fractal bushes)
+    const fernSpots = scatter(Math.round(cfg.ferns * (PHONE ? 0.55 : 1)), (y, f) => y > 1.1 && f > 0.5, 60, 12);
+    if (models.fern) g.add(instances(models.fern, fernSpots.filter((_, i) => i % 4 !== 0).map(([x, y, z]) => M(x, y - 0.15, z, 3.5 + rand() * 3.5))));
+    fBushes.forEach((fb, v) => g.add(instances(fb, fernSpots.filter((_, i) => i % 4 === 0 && ((i >> 2) % 3) === v).map(([x, y, z]) => M(x, y - 0.1, z, 2.6 + rand() * 2)))));
     // Coastal rock shelves along the shore
     g.add(instances(models.rock, scatter(cfg.rocks, (y) => y > -0.8 && y < 1.6).map(([x, y, z]) => M(x, y - 0.5, z, 1.2 + rand() * 1.4, 1.3 + rand() * 1.6, (rand() - 0.5) * 0.3, (rand() - 0.5) * 0.3))));
     // Lighthouse Rock: stacked rock shelves build up the islet around the tower
