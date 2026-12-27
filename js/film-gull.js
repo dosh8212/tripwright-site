@@ -103,7 +103,7 @@ export function createFilmGull() {
   }
 
   const S = THREE.MathUtils.smoothstep, L = THREE.MathUtils.lerp;
-  let appear = 0, swayT = 0;
+  let appear = 0, swayT = 0, scrubPos = 0; // scrubPos: the frame of the turn on screen, which chases the scroll at a gentle speed
   const tmp = new THREE.Vector3(), right = new THREE.Vector3(), shDir = new THREE.Vector3();
 
   return {
@@ -126,9 +126,9 @@ export function createFilmGull() {
       // How much of each clip shows
       // The turn only starts once the opening clip has finished flapping and settled into its glide, so the hand-over
       // between the two clips happens on the same pose. (A fast scroller isn't held back past the first island.)
-      if (film < 0.03 && front.done) replayFront();
-      const frontGate = !front.ok || front.failed ? 1 : Math.max(front.done ? 1 : 0, S(film, 0.6, 0.7));
-      const turnIn = S(film, 0.1, 0.14) * frontGate, turnOut = S(film, 0.68, 0.74);
+      if (film < 0.03 && front.done) { replayFront(); scrubPos = 0; }
+      const frontGate = !front.ok || front.failed ? 1 : Math.max(front.done ? 1 : 0, S(film, 0.85, 0.95));
+      const turnIn = S(film, 0.1, 0.14) * frontGate, turnOut = S(film, 0.9, 0.98);
       let wFront = 1 - turnIn;
       let wScrub = turnIn * (1 - turnOut);
       let wRear = Math.max(0, 1 - wFront - wScrub);
@@ -137,7 +137,13 @@ export function createFilmGull() {
       if (!rear.ok) { wFront += wRear; wRear = 0; }
       appear = Math.min(1, appear + dt / 0.8); // the gull fades in the first time it's shown
       // Which frame of the take
-      if (film < 1) seek(L(TURN[0], TURN[1], S(film, 0.12, 0.7)));
+      // The bank is spread over the whole approach to the first island, and the frame on screen never advances faster
+      // than about half the footage's own speed, however quickly the page is scrolled: slow and graceful
+      if (film < 1.05) {
+        const target = L(TURN[0], TURN[1], S(film, 0.12, 0.9)), maxStep = 12 * dt;
+        scrubPos += Math.max(-maxStep * 2, Math.min(maxStep, target - scrubPos));
+        seek(scrubPos);
+      }
       if (wFront > 0.001) runLoop(front, dt); else pauseLoop(front);
       if (wRear > 0.001) runLoop(rear, dt); else pauseLoop(rear);
       // Card size: the gull with spread wings fills most of its card; it eases off the screen at the end
