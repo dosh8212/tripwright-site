@@ -99,22 +99,6 @@ function loadAll(loader, names, models) {
           if (kind) weatherMaterial(mm, kind, { minY: box.min.y, height: box.max.y - box.min.y }, 5 / Math.max(box.max.y - box.min.y, 1));
         });
       });
-      // The scanned date palm's fronds are yellow and brown; pull their colour to a fresh green, keeping the scan's light and dark detail
-      if (k === 'palm' || k === 'fern') g.scene.traverse((o) => {
-        if (!o.isMesh) return;
-        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => {
-          if (!(mm.alphaTest > 0) || mm.userData.greened) return;
-          mm.userData.greened = true;
-          const prev = mm.onBeforeCompile;
-          mm.onBeforeCompile = (sh, r) => {
-            if (prev) prev.call(mm, sh, r);
-            sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-              { float lum = dot(diffuseColor.rgb, vec3(.3, .59, .11)); vec3 leaf = vec3(.30, .62, .16) * (.35 + lum * 1.9); diffuseColor.rgb = mix(diffuseColor.rgb, leaf, .92); }`);
-          };
-          mm.customProgramCacheKey = ((p) => () => (p ? p.call(mm) : '') + 'green')(mm.customProgramCacheKey);
-          mm.needsUpdate = true;
-        });
-      });
       const pp = parts(g.scene);
       if (leafy) pp.forEach((p) => (Array.isArray(p.material) ? p.material : [p.material]).forEach((mm) => windPatch(mm, p.geometry, { sway: k === 'palm' ? 0.03 : 0.025, flutter: mm.alphaTest > 0 ? 0.012 : 0 })));
       models[k] = { scene: g.scene, parts: pp, size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
