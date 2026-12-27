@@ -231,7 +231,8 @@ export function createWorld(canvas) {
     }
   });
   const shore = makeShore(shoreEmit, mobile); scene.add(shore.points);
-  const generatedGull = /[?&]gull=generated/.test(location.search) || location.hash === '#generated-gull';
+  // The gull is the one built in code (js/bird.js, high-poly with grown feathers). ?gull=filmed (or #filmed-gull) brings back the earlier filmed one.
+  const generatedGull = !(/[?&]gull=filmed/.test(location.search) || location.hash === '#filmed-gull');
   const bird = createBird(generatedGull ? (mobile ? 1 : 2) : 0); bird.scale.setScalar(1.15); scene.add(bird);
   bird.traverse((m) => { if (m.isMesh) m.castShadow = true; });
   const route = makeRoute();
