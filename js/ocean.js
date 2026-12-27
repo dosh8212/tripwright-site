@@ -4,6 +4,7 @@
 // water turns blue. Foam gathers where the water is thinnest along each shore.
 import * as THREE from '../vendor/three.module.min.js';
 import { NOISE } from './glsl.js';
+import { AERIAL_GLSL } from './atmosphere.js';
 
 // [direction x, direction z, wavelength, steepness]: long swell down to short chop
 const WAVES = [[1, 0.35, 95, 0.09], [0.6, 1, 57, 0.08], [-0.4, 1, 33, 0.07], [1, -0.7, 19, 0.06], [-1, -0.3, 11, 0.05], [0.2, -1, 7, 0.04]];
@@ -96,7 +97,7 @@ export function makeOcean(mobile) {
         vDist = -mv.z;
         gl_Position = projectionMatrix * mv;
       }`,
-    fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}
+    fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}${AERIAL_GLSL}
       uniform float night, fogNear, fogFar, camNear, camFar;
       uniform vec3 top, hor, sunCol, sunDir, fogCol, moonDir, moonCol;
       uniform sampler2D tScene, tDepth, tRefl; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res;
@@ -188,7 +189,8 @@ export function makeOcean(mobile) {
         foam += smoothstep(.68, .85, fbm3(vWorld.xz * 2.2 + time * .4)) * smoothstep(1., 1.7, vHeight) * .45 * fade;
         col = mix(col, vec3(.92, .96, .97) * (.25 + .75 * (1. - night)) * (.6 + .4 * max(sunDir.y + .3, 0.)), clamp(foam, 0., 1.) * .9);
 
-        col = mix(col, fogCol, smoothstep(fogNear, fogFar, vDist));
+        float af = aerial(vDist, fogNear, fogFar, .6);
+        col = mix(col * mix(vec3(1.), vec3(.86, .94, 1.06), af), fogCol, af);
         gl_FragColor = vec4(col, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

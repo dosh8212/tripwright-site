@@ -120,7 +120,9 @@ export function createPost(renderer, mobile) {
           vis += pl * .25 * ((-cos(2. * h0 - n) + cn + 2. * h0 * sin(n)) + (-cos(2. * h1 - n) + cn + 2. * h1 * sin(n)));
         }
         float ao = clamp(vis / float(SLICES), 0., 1.);
-        c *= mix(1., ao * ao * .5 + ao * .5, aoAmount); // a little extra for light bouncing in the hollows
+        float aov = ao * ao * .5 + ao * .5;
+        // occluded hollows still get warm light bounced off the sand around them, so they go warm-dark, not black
+        c *= mix(vec3(1.), vec3(aov) + (1. - aov) * vec3(.2, .15, .1), aoAmount);
       }
       gl_FragColor = vec4(c, 1.);
     }`, {
@@ -165,7 +167,7 @@ export function createPost(renderer, mobile) {
       c = mix(c, c * c * (3. - 2. * c), .3); // a gentle S-curve: deeper shadows, brighter highlights
       // grade: warm the highlights, cool the shadows a touch, a little extra richness
       float l = dot(c, vec3(.2126, .7152, .0722));
-      c = mix(c, c * vec3(1.05, 1.0, .93), smoothstep(.45, 1., l) * warm);
+      c = mix(c, c * vec3(1.06, 1.0, .9), min(smoothstep(.45, 1., l) * warm, 1.6));
       c = mix(c, c * vec3(.94, 1.0, 1.05), (1. - smoothstep(0., .4, l)) * (.6 + night * .4));
       c = mix(vec3(l), c, 1.08);
       c = toSRGB(clamp(c, 0., 1.));
@@ -208,7 +210,7 @@ export function createPost(renderer, mobile) {
       finalMat.uniforms.res.value.set(w, h);
     },
     /** Where the sun is on screen (0..1) and how much of it is in view, plus the time of night. */
-    setSun(x, y, visible, night) { state.sun.set(x, y); state.sunVisible = visible; state.night = night; },
+    setSun(x, y, visible, night, golden = 0) { state.sun.set(x, y); state.sunVisible = visible; state.night = night; state.golden = golden; },
     /** Gives the motion pass the land's depth and the camera: call before finish(). amount scales the blur. */
     setMotion(depthTex, camera, amount) {
       camera.updateMatrixWorld();
@@ -242,7 +244,7 @@ export function createPost(renderer, mobile) {
       finalMat.uniforms.tWide.value = wideB.texture; finalMat.uniforms.tStreak.value = streakA.texture;
       finalMat.uniforms.flare.value = state.sunVisible * (1 - state.night); finalMat.uniforms.tRays.value = rays.texture;
       finalMat.uniforms.time.value = state.time; finalMat.uniforms.night.value = state.night;
-      finalMat.uniforms.warm.value = 1 - state.night;
+      finalMat.uniforms.warm.value = (1 - state.night) * (1 + (state.golden || 0) * 0.9);
       draw(finalMat, null);
     },
   };

@@ -10,6 +10,8 @@ import { createFilmGull } from './film-gull.js';
 import { dressIslands } from './scanned.js';
 import { makeParticles, makeShore } from './particles.js';
 import { enablePCSS } from './pcss.js';
+import { enableAerialPerspective } from './atmosphere.js';
+import { wind } from './surface.js';
 import { NOISE } from './glsl.js';
 
 /* Sky for each stop: zenith, horizon, sun colour, sun height (radians), night amount. */
@@ -165,6 +167,7 @@ export function createWorld(canvas) {
   // map is drawn once per frame, in the first pass, and reused by the others.
   renderer.shadowMap.type = enablePCSS(mobile) ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
+  enableAerialPerspective(); // distance haze with a cool shift, before any material compiles
   // What lies under the water (seabed, island slopes), drawn first so the sea can show it through
   const under = new THREE.WebGLRenderTarget(4, 4, { depthTexture: new THREE.DepthTexture(4, 4), samples: 0 });
   const underScale = mobile ? 0.6 : 1;
@@ -231,7 +234,9 @@ export function createWorld(canvas) {
   const LAND_FROM = 7.4;
   // The filmed gull (cut out of the AI video) flies in place of the 3D one once its clips load.
   // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
-  const filmGull = createFilmGull(); scene.add(filmGull.group);
+  // ?gull=generated (or #generated-gull) flies the gull built in code (js/bird.js) instead of the filmed one
+  const generatedGull = /[?&]gull=generated/.test(location.search) || location.hash === '#generated-gull';
+  const filmGull = generatedGull ? { group: new THREE.Group(), ready: false, failed: true, update() {} } : createFilmGull(); scene.add(filmGull.group);
   dressIslands(islands); // scanned palms, rocks and buildings, loaded nearest-first
   const floaters = [], tmpV = new THREE.Vector3(), tmpSize = new THREE.Vector2();
   islands.forEach((g) => g.traverse((o) => { if (o.userData.role === 'boat') floaters.push({ o, base: -0.1 }); }));
@@ -252,6 +257,7 @@ export function createWorld(canvas) {
   bird.traverse((m) => { if (m.isMesh) { m.material.colorWrite = false; m.material.depthWrite = false; } });
   let birdFallback = false;
 
+  let golden = 0;
   const state = { time: 0, camPos: new THREE.Vector3(-30, 140, 190), look: new THREE.Vector3(0, 90, 0), roll: 0, lastTan: new THREE.Vector3(0, 0, -1), frameX: 0, frameY: 0 };
   const sunCol = new THREE.Color(), horCol = new THREE.Color(), topCol = new THREE.Color();
 
@@ -284,7 +290,12 @@ export function createWorld(canvas) {
     o.sunDir.value.copy(dir); o.moonDir.value.copy(moon.position).normalize(); o.fogCol.value.copy(horCol); o.night.value = night;
     seabed.sun.value = Math.max(0, Math.sin(elev) + 0.1) * (1 - night);
     scene.fog.color.copy(horCol);
-    sun.color.copy(sunCol); sun.intensity = Math.max(0, Math.sin(elev) + 0.15) * 2.6 * (1 - night);
+    // Golden hour: when the sun is low its light turns deep amber and a little stronger, and its warmth bounces back up
+    golden = (1 - THREE.MathUtils.smoothstep(elev, 0.1, 0.5)) * THREE.MathUtils.smoothstep(elev, -0.05, 0.06) * (1 - night);
+    sunCol.lerp(tmpA.setHex(0xff9a40), golden * 0.4);
+    sun.color.copy(sunCol); sun.intensity = Math.max(0, Math.sin(elev) + 0.15) * 2.6 * (1 - night) * (1 + golden * 0.25);
+    // Bounced light: the ground colour of the sky light is sunlit sand and sea, not a fixed blue
+    hemi.groundColor.setHex(0x2a6f8a).lerp(tmpB.setHex(0xe6cfa0), 0.5).multiply(tmpA.copy(sunCol).lerp(tmpB.setHex(0xffffff), 0.35)).multiplyScalar(0.35 + 0.65 * (1 - night));
     // Shadows cover the island in view (or the bird at departure)
     const focus = film >= 1 ? ISLANDS[Math.min(Math.floor(film + 0.45), 7) - 1] || ISLANDS[6] : state.look;
     sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(dir.y > 0.05 ? dir : new THREE.Vector3(0, 1, 0), 300);
@@ -300,7 +311,7 @@ export function createWorld(canvas) {
     state.time += dt;
     const night = applySky(film);
     updateEnv(film, !envRT);
-    sky.uniforms.time.value = state.time;
+    sky.uniforms.time.value = state.time; wind.time.value = state.time;
     ocean.uniforms.time.value = state.time;
     seabed.time.value = state.time;
 
@@ -429,7 +440,7 @@ export function createWorld(canvas) {
     const inFront = camera.getWorldDirection(new THREE.Vector3()).dot(sd);
     const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sp.x), Math.abs(sp.y)), 0.9, 1.6);
     const vis = THREE.MathUtils.smoothstep(inFront, 0.1, 0.5) * onScreen * THREE.MathUtils.smoothstep(sd.y, -0.03, 0.06) * (1 - night);
-    post.setSun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, vis, night);
+    post.setSun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, vis, night, golden);
     post.setMotion(under.depthTexture, camera, 1 + near * 0.8); // motion blur is strongest as the camera sweeps past an island
     post.finish(dt);
   }

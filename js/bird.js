@@ -4,6 +4,7 @@
 // primaries that separate into "fingers" with white mirrors, and a paler underside. The face has a
 // pale yellow eye with a red orbital ring and a hooked yellow bill with the red gonys spot.
 // Faces +z so Object3D.lookAt() points it along the flight path.
+import { enrichMaterial } from './surface.js';
 import * as THREE from '../vendor/three.module.min.js';
 
 const SPAN = 5.2;          // one wing, shoulder to tip
@@ -279,6 +280,7 @@ function makeWing(side, upperMat, underMat) {
 
 /** Creates the bird. Call bird.flap(dt, effort, legs, fold) every frame; effort 0 = glide, 1 = hard flapping. */
 export function createBird() {
+  const extras = (m, o) => enrichMaterial(m, Object.assign({ noAO: true, normal: 0.18, repeat: 5, rough: 1 }, o));
   // A little emissive lift stands in for light bounced up off the sea onto white undersides
   const feathers = (map, side, lift) => new THREE.MeshPhysicalMaterial({
     map, side, alphaTest: 0.5, roughness: 0.8, sheen: 0.6, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffffff),
@@ -288,8 +290,10 @@ export function createBird() {
   // [right wing, left wing]: which face of the grid shows the top differs because the left wing is mirrored
   const upperMat = [feathers(upTex, THREE.BackSide, 0x1c1f22), feathers(upTex, THREE.FrontSide, 0x1c1f22)];
   const underMat = [feathers(downTex, THREE.FrontSide, 0x9a9ea2), feathers(downTex, THREE.BackSide, 0x9a9ea2)];
+  [...upperMat, ...underMat].forEach((m) => extras(m, { sss: 0xfff1dc, rim: 0.5 })); // thin wing feathers glow when lit from behind
   const bodyTex = bodyTexture();
   const plumage = new THREE.MeshPhysicalMaterial({ map: bodyTex, roughness: 0.85, sheen: 0.7, sheenRoughness: 0.55, sheenColor: new THREE.Color(0xffffff), emissive: new THREE.Color(0x4c5054), emissiveMap: bodyTex });
+  extras(plumage, { sss: 0xffeed8, rim: 0.45, normal: 0.25 });
   const billMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, clearcoat: 0.4, clearcoatRoughness: 0.4 });
   const legMat = new THREE.MeshStandardMaterial({ color: 0xe9b7a2, roughness: 0.55 });
 

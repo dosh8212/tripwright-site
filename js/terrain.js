@@ -164,16 +164,60 @@ function addSeabedShader(material, rocky) {
   };
 }
 
+/** Hydraulic erosion of a height grid (n x n): thousands of raindrops roll downhill, picking up sediment where
+    they run fast and steep and dropping it where they slow, which cuts gullies and ravines into the slopes
+    and builds soft fans at their feet. Only land above the shore is touched, and the change is smoothed. */
+function erode(H, n, cell, seed, drops) {
+  const rand = rng(seed + 500), orig = Float32Array.from(H);
+  const at = (x, y) => H[y * n + x];
+  for (let d = 0; d < drops; d++) {
+    let x = 2 + rand() * (n - 5), y = 2 + rand() * (n - 5), dx = 0, dy = 0, speed = 1, water = 1, sed = 0;
+    if (at(Math.floor(x), Math.floor(y)) < 0.9) continue;
+    for (let step = 0; step < 34; step++) {
+      const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, i = iy * n + ix;
+      const h00 = H[i], h10 = H[i + 1], h01 = H[i + n], h11 = H[i + n + 1];
+      const gx = ((h10 - h00) * (1 - fy) + (h11 - h01) * fy) / cell, gy = ((h01 - h00) * (1 - fx) + (h11 - h10) * fx) / cell;
+      const h = h00 * (1 - fx) * (1 - fy) + h10 * fx * (1 - fy) + h01 * (1 - fx) * fy + h11 * fx * fy;
+      dx = dx * 0.05 - gx * 0.95; dy = dy * 0.05 - gy * 0.95;
+      const len = Math.hypot(dx, dy); if (len < 1e-6) break;
+      dx /= len; dy /= len;
+      x += dx; y += dy;
+      if (x < 2 || y < 2 || x >= n - 3 || y >= n - 3) break;
+      const jx = Math.floor(x), jy = Math.floor(y), gx2 = x - jx, gy2 = y - jy;
+      const nh = H[jy * n + jx] * (1 - gx2) * (1 - gy2) + H[jy * n + jx + 1] * gx2 * (1 - gy2) + H[(jy + 1) * n + jx] * (1 - gx2) * gy2 + H[(jy + 1) * n + jx + 1] * gx2 * gy2;
+      if (nh < 0.5) break; // reached the beach
+      const dh = nh - h, cap = Math.max(-dh * speed * water * 4, 0.01);
+      let amt;
+      if (sed > cap || dh > 0) { amt = dh > 0 ? Math.min(dh, sed) : (sed - cap) * 0.3; sed -= amt; }
+      else { amt = Math.min((cap - sed) * 0.3, -dh); sed += amt; amt = -amt; }
+      // spread the change over the four corners of the cell the drop was in
+      H[i] += amt * (1 - fx) * (1 - fy); H[i + 1] += amt * fx * (1 - fy); H[i + n] += amt * (1 - fx) * fy; H[i + n + 1] += amt * fx * fy;
+      speed = Math.sqrt(Math.max(speed * speed + dh * -9, 0.01)); water *= 0.985;
+    }
+  }
+  // soften the change (one box-blur of the difference) so no spikes remain, and keep it modest
+  const delta = new Float32Array(n * n);
+  for (let k = 0; k < n * n; k++) delta[k] = H[k] - orig[k];
+  for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) {
+    const k = y * n + x, avg = (delta[k] * 4 + delta[k - 1] + delta[k + 1] + delta[k - n] + delta[k + n]) / 8;
+    H[k] = orig[k] + Math.max(-1.6, Math.min(1.6, avg)) * (orig[k] > 0.7 ? 1 : 0);
+  }
+}
+
 /** Builds the terrain mesh for a height function covering a square of half-size `extent`. */
 export function terrain(h, extent, opts = {}) {
   const seg = opts.seg || 160, seed = opts.seed || 1;
   const geo = new THREE.PlaneGeometry(extent * 2, extent * 2, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position;
+  // Heights on the grid, eroded by rain before the shape is finished (PlaneGeometry rows run along z)
+  const gn = seg + 1, grid = new Float32Array(gn * gn);
+  for (let i = 0; i < p.count; i++) grid[i] = h(p.getX(i), p.getZ(i));
+  erode(grid, gn, (extent * 2) / seg, seed, opts.drops ?? 26000);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i);
     // Beyond the island the seabed falls away smoothly into deep water before the mesh ends
-    const r = Math.hypot(x, z) / extent, hh = h(x, z);
+    const r = Math.hypot(x, z) / extent, hh = grid[i];
     p.setY(i, Math.min(hh, hh * (1 - sstep(0.45, 0.8, r)) - 60 * sstep(0.5, 0.95, r)));
   }
   geo.computeVertexNormals();

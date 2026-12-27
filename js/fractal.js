@@ -5,7 +5,7 @@
 // have real outlines and see-through gaps instead of solid slabs. A few variants of each are grown once and
 // drawn as instances. Each result is shaped like a scanned model: { parts, size, min } with height 1 at base 0.
 import * as THREE from '../vendor/three.module.min.js';
-import { enrichMaterial } from './surface.js';
+import { enrichMaterial, windPatch } from './surface.js';
 
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
 
@@ -114,7 +114,10 @@ function finish(wood, leaves, strip) {
   const h = box.max.y - box.min.y, s = 1 / h;
   const m = new THREE.Matrix4().makeScale(s, s, s).setPosition(0, -box.min.y * s, 0);
   const map = strip ? leafTextures().strip : leafTextures().broad;
-  const parts = [{ geometry: wg, material: barkMaterial(), matrix: m }, { geometry: lg, material: leafMaterial(map), matrix: m, depth: depthFor(map) }];
+  // Each plant gets its own copies of the materials so its wind bend matches its own height
+  const bark = barkMaterial().clone(), leaf = leafMaterial(map);
+  windPatch(bark, wg, { sway: strip ? 0.03 : 0.012 }); windPatch(leaf, lg, { sway: strip ? 0.04 : 0.02, flutter: strip ? 0.012 : 0.02 });
+  const parts = [{ geometry: wg, material: bark, matrix: m }, { geometry: lg, material: leaf, matrix: m, depth: depthFor(map) }];
   // The matrix above already normalises the height, so report a unit-height model standing on y = 0
   return { parts, size: new THREE.Vector3((box.max.x - box.min.x) * s, 1, (box.max.z - box.min.z) * s), min: new THREE.Vector3(0, 0, 0), fractal: true };
 }

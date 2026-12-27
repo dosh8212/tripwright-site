@@ -68,10 +68,10 @@ export function enrichMaterial(m, opts = {}) {
   if (!m.normalMap) { m.normalMap = rep(maps.normal); m.normalScale.set(opts.normal ?? 0.55, opts.normal ?? 0.55); }
   if (!m.roughnessMap) { m.roughnessMap = rep(maps.rough); m.roughness = Math.min(1, (m.roughness || 1) * (opts.rough ?? 1)); }
   if (!m.metalnessMap) m.metalness = 0;
-  if (!m.aoMap) { m.aoMap = rep(maps.ao); m.aoMapIntensity = opts.ao ?? 0.9; }
+  if (!m.aoMap && !opts.noAO) { m.aoMap = rep(maps.ao); m.aoMapIntensity = opts.ao ?? 0.9; }
   m.envMapIntensity = opts.env ?? 1;
   if (opts.sss) {
-    const col = new THREE.Color(opts.sss);
+    const col = new THREE.Color(opts.sss), rim = opts.rim ?? 0;
     m.onBeforeCompile = (shader) => {
       shader.uniforms.sssColor = { value: col };
       shader.fragmentShader = shader.fragmentShader
@@ -86,9 +86,11 @@ export function enrichMaterial(m, opts = {}) {
             float wrap = clamp(dot(normal, Ls) * .5 + .5, 0., 1.);
             reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * sssColor * back * (1. - wrap * .5) * .65;
           }
-          #endif`);
+          #endif
+          // Fresnel rim: grazing angles pick up the sky's light, giving feathers and leaves a soft sheen at their edges
+          reflectedLight.indirectSpecular += ${rim.toFixed(2)} * pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 4.) * vec3(.55, .65, .8);`);
     };
-    m.customProgramCacheKey = () => 'sss' + col.getHexString();
+    m.customProgramCacheKey = () => 'sss' + col.getHexString() + rim;
   }
   m.needsUpdate = true;
 }
@@ -156,5 +158,41 @@ export function weatherMaterial(m, kind, bounds, unit = 1) {
         }`);
   };
   m.customProgramCacheKey = () => prevKey + 'weather' + kind + bounds.minY.toFixed(2) + bounds.height.toFixed(2) + unit;
+  m.needsUpdate = true;
+}
+
+/** Shared wind: time (set once per frame) and overall strength. Everything wind-driven reads these. */
+export const wind = { time: { value: 0 }, strength: { value: 1 } };
+
+/** Makes a plant material move in the wind. The whole plant leans downwind in gusts, more toward its top (a
+    bend that grows with height squared), each instance on its own phase so a grove ripples instead of
+    nodding together, and leaves also flutter quickly. geometry gives the plant's height range. */
+export function windPatch(m, geometry, opts = {}) {
+  if (m.userData.windPatched) return; // shared materials are patched once
+  m.userData.windPatched = true;
+  geometry.computeBoundingBox();
+  const minY = geometry.boundingBox.min.y, height = Math.max(geometry.boundingBox.max.y - minY, 0.001);
+  const sway = opts.sway ?? 0.045, flutter = opts.flutter ?? 0;
+  const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey ? m.customProgramCacheKey() : '';
+  m.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    shader.uniforms.uWTime = wind.time; shader.uniforms.uWStrength = wind.strength;
+    shader.uniforms.uWB = { value: new THREE.Vector4(minY, height, sway, flutter) };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWTime, uWStrength; uniform vec4 uWB;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          float hh = clamp((position.y - uWB.x) / uWB.y, 0., 1.);
+          vec2 ph = vec2(0.);
+          #ifdef USE_INSTANCING
+            ph = instanceMatrix[3].xz;
+          #endif
+          float gust = .55 + .45 * sin(uWTime * .37 + ph.x * .011 + ph.y * .008);
+          float sw = sin(uWTime * 1.25 + ph.x * .21 + ph.y * .17 + position.x * .3) * .5 + .5;
+          transformed += vec3(.86, 0., .5) * (sw * .55 + gust * .45) * uWB.z * hh * hh * uWB.y * uWStrength;
+          transformed += objectNormal * sin(uWTime * (5.5 + gust * 2.) + position.x * 4. + position.y * 2.5 + ph.x) * uWB.w * hh * uWB.y * uWStrength;
+        }`);
+  };
+  m.customProgramCacheKey = () => prevKey + 'wind' + minY.toFixed(2) + height.toFixed(2) + sway + flutter;
   m.needsUpdate = true;
 }
