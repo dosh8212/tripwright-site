@@ -253,7 +253,7 @@ export function createWorld(canvas) {
   const boatW = islands[6].localToWorld(new THREE.Vector3(-7, 0.6, 33));
   const finOut = new THREE.Vector3().subVectors(boatW, ISLANDS[6]).setY(0).normalize();
   const finSide = new THREE.Vector3(-finOut.z, 0, finOut.x), finCam = new THREE.Vector3();
-  let pull = 1; // how far the camera backs off on a tall screen, so the same width of sea and island fits as on a wide one
+  let pull = 1, pullBase = 1, fitPull = 1; // how far the camera backs off on a tall screen, so the same width of sea and island fits as on a wide one
   const setFinCam = () => finCam.copy(boatW).addScaledVector(finOut, 22 * pull).addScaledVector(finSide, 7 * pull).add(new THREE.Vector3(0, 5 + 2 * (pull - 1), 0));
   setFinCam();
   const finLook = boatW.clone().lerp(ISLANDS[6], 0.4).setY(3.5);
@@ -493,6 +493,14 @@ export function createWorld(canvas) {
     post.finish(dt);
   }
 
+  /** Tells the camera how much room the scene has beside the text card, as a ratio of that width to the screen's height. When there
+      is less than an island needs (a narrow desktop window), the camera backs off so the island fits instead of tucking behind the card. */
+  function setFit(ratio) {
+    const f = ratio > 0 && window.innerWidth >= 900 ? THREE.MathUtils.clamp(Math.pow(0.95 / ratio, 0.8), 1, 1.6) : 1;
+    if (Math.abs(f - fitPull) < 0.01) return;
+    fitPull = f; pull = pullBase * fitPull; setFinCam();
+  }
+
   /** Shifts the view so the subject sits beside the text panel (x, y as fractions of the screen). */
   function setFrame(x, y) { state.frameX = x; state.frameY = y; applyFrame(); }
 
@@ -519,8 +527,8 @@ export function createWorld(canvas) {
     // Tall screen (a phone held upright): a wider lens and the camera backed off, so the islands fill the width
     // the way they do on a wide screen instead of being cropped to a strip
     camera.fov = w < h ? 88 : 55;
-    pull = w < h ? THREE.MathUtils.clamp(1 + (h / w - 1) * 0.55, 1, 1.7) : 1;
-    setFinCam();
+    pullBase = w < h ? THREE.MathUtils.clamp(1 + (h / w - 1) * 0.55, 1, 1.7) : 1;
+    pull = pullBase * fitPull; setFinCam();
     applyFrame();
   }
   resize();
@@ -529,5 +537,5 @@ export function createWorld(canvas) {
   // Everything the tour needs: the models on every island and the gull's clips (or their failure), capped so a slow network never blocks the page for long
   const gullLoaded = new Promise((r) => { const t = setInterval(() => { if (filmGull.allLoaded) { clearInterval(t); r(); } }, 120); });
   const loaded = Promise.race([Promise.all([dressed, gullLoaded]), new Promise((r) => setTimeout(r, 20000))]);
-  return { render, resize, setFrame, ready, loaded, adaptedLevel: post.adaptedLevel };
+  return { render, resize, setFrame, setFit, ready, loaded, adaptedLevel: post.adaptedLevel };
 }

@@ -263,8 +263,15 @@ const frame = { x: 0, y: 0 };
 function frameFor(world, film, k) {
   const wide = window.innerWidth >= 900;
   const hero = Math.max(0, 1 - film * 1.6);
-  const tx = wide ? 0.17 + 0.06 * hero : 0;
+  let tx = wide ? 0.17 + 0.06 * hero : 0, fit = 0;
+  // Centre the island in the free space to the right of the text card, wherever the card ends on this screen
+  const card = wide && document.querySelector('.beat.on .panel');
+  if (card) {
+    const w = window.innerWidth, h = window.innerHeight, a = card.getBoundingClientRect().right + 28, b = w - 70;
+    if (b > a) { tx = Math.max(0.1, Math.min(0.3, (a + b) / 2 / w - 0.5)); fit = (b - a) / h; }
+  }
   const ty = wide ? 0 : 0.06 * hero - 0.15 * (1 - hero);
+  if (world.setFit) world.setFit(fit);
   frame.x += (tx - frame.x) * k; frame.y += (ty - frame.y) * k;
   world.setFrame(frame.x, frame.y);
 }
