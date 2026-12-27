@@ -164,7 +164,7 @@ export function weatherMaterial(m, kind, bounds, unit = 1) {
 }
 
 /** Shared wind: time (set once per frame) and overall strength. Everything wind-driven reads these. */
-export const wind = { time: { value: 0 }, strength: { value: 1 } };
+export const wind = { time: { value: 0 }, strength: { value: 0.42 } }; // a light breeze: plants move gently
 
 /** Makes a plant material move in the wind. The whole plant leans downwind in gusts, more toward its top (a
     bend that grows with height squared), each instance on its own phase so a grove ripples instead of

@@ -69,7 +69,7 @@ function leafCanvas(kind) {
   for (let i = 60; i >= 0; i--) { const v = i / 60; x.lineTo(W * (0.5 + edge(v, 1)), H * (1 - v)); }
   x.closePath();
   const g = x.createLinearGradient(0, H, 0, 0);
-  g.addColorStop(0, strip ? '#3f6d22' : '#2f5f1f'); g.addColorStop(0.6, strip ? '#5c9a30' : '#4d8a2a'); g.addColorStop(1, strip ? '#86b94a' : '#79b043');
+  g.addColorStop(0, strip ? '#2c4f1e' : '#2a5a22'); g.addColorStop(0.55, strip ? '#4a7a2c' : '#437f2c'); g.addColorStop(0.9, strip ? '#6f9a3a' : '#6b9d3e'); g.addColorStop(1, strip ? '#8ea244' : '#86a645'); // deep green at the base, sun-yellowed at the tips
   x.fillStyle = g; x.fill();
   x.save(); x.clip();
   // veins and midrib, and a little mottling
@@ -95,7 +95,7 @@ function leafTextures() {
 function leafMaterial(map) {
   const m = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.62, metalness: 0 });
   m.alphaToCoverage = true;
-  enrichMaterial(m, { sss: 0xa8d848, normal: 0.25, ao: 0.5, repeat: 1, rim: 0.25 });
+  enrichMaterial(m, { sss: 0xa8d848, normal: 0.25, ao: 0.5, repeat: 1, rim: 0.08 });
   alphaCut(m);
   return m;
 }
@@ -117,7 +117,7 @@ function finish(wood, leaves, strip) {
   const map = strip ? leafTextures().strip : leafTextures().broad;
   // Each plant gets its own copies of the materials so its wind bend matches its own height
   const bark = barkMaterial().clone(), leaf = leafMaterial(map);
-  windPatch(bark, wg, { sway: strip ? 0.03 : 0.012 }); windPatch(leaf, lg, { sway: strip ? 0.04 : 0.02, flutter: strip ? 0.012 : 0.02 });
+  windPatch(bark, wg, { sway: strip ? 0.022 : 0.01 }); windPatch(leaf, lg, { sway: strip ? 0.03 : 0.016, flutter: strip ? 0.008 : 0.012 });
   const parts = [{ geometry: wg, material: bark, matrix: m }, { geometry: lg, material: leaf, matrix: m, depth: depthFor(map) }];
   // The matrix above already normalises the height, so report a unit-height model standing on y = 0
   return { parts, size: new THREE.Vector3((box.max.x - box.min.x) * s, 1, (box.max.z - box.min.z) * s), min: new THREE.Vector3(0, 0, 0), fractal: true };
@@ -137,7 +137,7 @@ export function growPalm(seed) {
     pts.push(new THREE.Vector3(0, t * H, 0).addScaledVector(dirL, bend));
     radii.push(0.42 * (1 - t * 0.55) * (1 + (i === 0 ? 0.35 : 0)) * (1 + Math.sin(i * 2.1 + seed) * 0.04));
   }
-  wood.tube(pts, radii, 7, new THREE.Color(0x6f6658), 0.12);
+  wood.tube(pts, radii, 7, new THREE.Color(0x7a6d5b), 0.12);
   const crown = pts[pts.length - 1].clone();
   // coconuts clustered under the crown
   for (let i = 0; i < 5; i++) {
@@ -166,7 +166,7 @@ export function growPalm(seed) {
         const p2 = p.clone().addScaledVector(dir, len).add(new THREE.Vector3(0, -len * 0.5, 0));
         const p1 = p.clone().addScaledVector(dir, len * 0.5).add(new THREE.Vector3(0, -len * 0.07, 0));
         const w = T.clone().multiplyScalar(0.16 * (1 + rand() * 0.2));
-        leaves.card(p, p1, p2, w, dry ? tint(rand, 0xd3b27a, 0.25) : tint(rand, 0xffffff, 0.3));
+        leaves.card(p, p1, p2, w, dry ? tint(rand, 0xd3b27a, 0.25) : tint(rand, 0xffffff, 0.3).multiplyScalar(0.62 + 0.38 * Math.min(1, s * 1.5))); // leaflets near the trunk sit in the crown's shade
       }
     }
     // the tip of the frond: one leaflet pointing straight on

@@ -101,8 +101,37 @@ function loadAll(loader, names, models) {
         });
       });
       if (leafy) g.scene.traverse((o) => { if (o.isMesh) (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => { if (mm.alphaTest > 0) alphaCut(mm); }); });
+      // The scan's palm fronds are yellow and brown: pull the crown (and the plants at its foot) most of the way to a natural palm green,
+      // keeping the scan's own light, dark and a little of its warmth, and settle the trunk to a weathered grey-brown
+      if (k === 'palm') {
+        g.scene.updateMatrixWorld(true);
+        const bMin = box.min.y, bH = Math.max(box.max.y - box.min.y, 0.001);
+        g.scene.traverse((o) => {
+          if (!o.isMesh) return;
+          (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => {
+            if (mm.userData.greened) return;
+            mm.userData.greened = true;
+            const mw = o.matrixWorld.clone(), prev = mm.onBeforeCompile, prevKey = mm.customProgramCacheKey ? mm.customProgramCacheKey() : '';
+            mm.onBeforeCompile = (sh, r) => {
+              if (prev) prev.call(mm, sh, r);
+              sh.uniforms.uPM = { value: mw }; sh.uniforms.uPB = { value: new THREE.Vector2(bMin, bH) };
+              sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uPM; uniform vec2 uPB; varying float vPH;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPH = ((uPM * vec4(position, 1.)).y - uPB.x) / uPB.y;');
+              sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPH;')
+                .replace('#include <map_fragment>', `#include <map_fragment>
+                { float lum = dot(diffuseColor.rgb, vec3(.3, .59, .11));
+                  float leafy = max(smoothstep(.6, .76, vPH), 1. - smoothstep(.08, .18, vPH));
+                  vec3 leaf = vec3(.21, .40, .12) * (.35 + lum * 2.1);
+                  vec3 trunk = vec3(lum) * vec3(1.12, .98, .82) * .85;
+                  diffuseColor.rgb = mix(mix(diffuseColor.rgb, trunk, .65), mix(diffuseColor.rgb, leaf, .74), leafy); }`);
+            };
+            mm.customProgramCacheKey = () => prevKey + 'palmgreen2';
+            mm.needsUpdate = true;
+          });
+        });
+      }
       const pp = parts(g.scene);
-      if (leafy) pp.forEach((p) => (Array.isArray(p.material) ? p.material : [p.material]).forEach((mm) => windPatch(mm, p.geometry, { sway: k === 'palm' ? 0.03 : 0.025, flutter: mm.alphaTest > 0 ? 0.012 : 0 })));
+      if (leafy) pp.forEach((p) => (Array.isArray(p.material) ? p.material : [p.material]).forEach((mm) => windPatch(mm, p.geometry, { sway: k === 'palm' ? 0.022 : 0.018, flutter: mm.alphaTest > 0 ? 0.007 : 0 })));
       models[k] = { scene: g.scene, parts: pp, size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
       res(next());
     }, undefined, () => res(next()));
