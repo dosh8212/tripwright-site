@@ -75,7 +75,7 @@ export function makeOcean(mobile) {
     time: { value: 0 }, night: { value: 0 },
     top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
     fogCol: { value: new THREE.Color() }, fogNear: { value: 260 }, fogFar: { value: 1500 },
-    tScene: { value: null }, tDepth: { value: null }, res: { value: new THREE.Vector2(1, 1) },
+    tScene: { value: null }, tDepth: { value: null }, tRefl: { value: null }, reflVP: { value: new THREE.Matrix4() }, reflOn: { value: 0 }, res: { value: new THREE.Vector2(1, 1) },
     camNear: { value: 1 }, camFar: { value: 6000 },
     calmAt: { value: Array.from({ length: 7 }, () => new THREE.Vector2(1e5, 1e5)) },
   };
@@ -99,7 +99,7 @@ export function makeOcean(mobile) {
     fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}
       uniform float night, fogNear, fogFar, camNear, camFar;
       uniform vec3 top, hor, sunCol, sunDir, fogCol;
-      uniform sampler2D tScene, tDepth; uniform vec2 res;
+      uniform sampler2D tScene, tDepth, tRefl; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res;
       varying vec3 vWorld; varying vec2 vBase; varying float vDist, vHeight;
 
       vec3 skyAt(vec3 d){
@@ -128,6 +128,14 @@ export function makeOcean(mobile) {
         float F = .02 + .98 * pow(1. - ndv, 5.);
         vec3 R = reflect(-V, n); R.y = abs(R.y);
         vec3 refl = skyAt(R);
+        // Planar reflection: islands, plants, clouds and sky, drawn mirrored in a second pass and ruffled by the ripples
+        if (reflOn > .5) {
+          vec4 rc = reflVP * vec4(vWorld.x, 0., vWorld.z, 1.);
+          vec2 ruvR = rc.xy / rc.w * .5 + .5 + n.xz * (.022 + .05 * (1. - fade * .6));
+          float inside = step(.002, ruvR.x) * step(ruvR.x, .998) * step(.002, ruvR.y) * step(ruvR.y, .998) * step(0., rc.w);
+          vec3 pr = texture2D(tRefl, clamp(ruvR, .002, .998)).rgb;
+          refl = mix(refl, pr, inside * (1. - smoothstep(600., 1800., vDist)));
+        }
 
         // What lies beneath: refracted seabed, absorbed by depth
         vec2 uv = gl_FragCoord.xy / res;
