@@ -167,9 +167,21 @@ function setupGear() {
     if (Math.abs(e.deltaY) < 1) return;
     if (step(Math.sign(e.deltaY))) { owner = 'gear'; e.preventDefault(); } else owner = 'page';
   }, { passive: false });
+  // Phones: swipe left for the next island, right to go back, one notch per swipe (a mostly sideways, quick flick)
+  let sx = 0, sy = 0, st = 0, tracking = false;
+  window.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || e.target.closest('input, textarea, select, [contenteditable]')) { tracking = false; return; }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = performance.now(); tracking = true;
+  }, { passive: true });
+  window.addEventListener('touchend', (e) => {
+    if (!tracking) return; tracking = false;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (performance.now() - st > 700 || Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+    step(dx < 0 ? 1 : -1);
+  }, { passive: true });
   window.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('input, textarea, select, [contenteditable]')) return;
-    const dir = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1, ' ': e.shiftKey ? -1 : 1 }[e.key];
+    const dir = { ArrowDown: 1, PageDown: 1, ArrowRight: 1, ArrowUp: -1, PageUp: -1, ArrowLeft: -1, ' ': e.shiftKey ? -1 : 1 }[e.key];
     if (dir && step(dir)) e.preventDefault();
   });
 }

@@ -162,7 +162,7 @@ function makeRoute() {
 export function createWorld(canvas) {
   const mobile = Math.min(window.innerWidth, window.innerHeight) < 700;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.35 : 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.6 : 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
@@ -319,7 +319,7 @@ export function createWorld(canvas) {
 
   // Keeps the motion fluid: if frames keep taking too long (a slow phone or a busy laptop), the drawing resolution steps down,
   // and past the second step the sea's ray-marched refraction is switched off, until the page holds a steady pace
-  const basePR = Math.min(window.devicePixelRatio, mobile ? 1.35 : 2), LEVELS = [1, 1, 0.82, 0.68, 0.56];
+  const basePR = Math.min(window.devicePixelRatio, mobile ? 1.6 : 2), LEVELS = [1, 1, 0.82, 0.68, 0.56];
   let shadowTick = 0, fxOn = true, qLevel = 0, slowT = 0, sinceChange = 0, frames = 0;
   function adapt(dt) {
     frames++; sinceChange += dt;

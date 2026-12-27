@@ -406,3 +406,6 @@ html.notched { scroll-snap-type: y mandatory; scroll-padding-top: 0; }
   animation: prep 1.6s ease-in-out infinite;
 }
 @keyframes prep { 50% { opacity: .55; } }
+
+/* Sideways swipes belong to the tour (left = next island, right = back), so the page doesn't try to pan or select */
+.film.ready { touch-action: pan-y pinch-zoom; }

@@ -146,6 +146,9 @@ export function createPost(renderer, mobile) {
       // a whisper of lens fringing toward the edges
       vec2 off = (vUv - .5) * .0016;
       vec3 c = vec3(texture2D(tSrc, vUv + off).r, texture2D(tSrc, vUv).g, texture2D(tSrc, vUv - off).b);
+      // sharpen: lift each pixel away from the average of its four neighbours (kept small so bright edges don't halo)
+      { vec2 tx = 1. / res; vec3 nb = (texture2D(tSrc, vUv + vec2(tx.x, 0.)).rgb + texture2D(tSrc, vUv - vec2(tx.x, 0.)).rgb + texture2D(tSrc, vUv + vec2(0., tx.y)).rgb + texture2D(tSrc, vUv - vec2(0., tx.y)).rgb) * .25;
+        vec3 dd = c - nb; c += clamp(dd * .6, -.25 * (c + .05), .25 * (c + .05)); c = max(c, 0.); }
       c += texture2D(tBloom, vUv).rgb * (.32 + night * .5) + texture2D(tWide, vUv).rgb * (.3 + night * .45);
       c += texture2D(tRays, vUv).rgb;
       // Cinematic lens: halation (the warm red halo film gives bright lights), an anamorphic streak stretched
@@ -174,7 +177,7 @@ export function createPost(renderer, mobile) {
       // vignette and fine grain
       vec2 q = vUv - .5; q.x *= res.x / res.y;
       c *= 1. - smoothstep(.45, 1.15, length(q)) * .32;
-      c += (hash(floor(vUv * res * .75) + fract(time * 24.) * 91.7) - .5) * (.012 + .02 * (1. - abs(l - .45) * 1.6));
+      c += (hash(floor(vUv * res * .75) + fract(time * 24.) * 91.7) - .5) * (.006 + .011 * (1. - abs(l - .45) * 1.6));
       gl_FragColor = vec4(c, 1.);
     }`, {
     tSrc: { value: null }, tBloom: { value: null }, tWide: { value: null }, tRays: { value: null },
