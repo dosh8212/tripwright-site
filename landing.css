@@ -409,3 +409,20 @@ html.notched { scroll-snap-type: y mandatory; scroll-padding-top: 0; }
 
 /* Sideways swipes belong to the tour (left = next island, right = back), so the page doesn't try to pan or select */
 .film.ready { touch-action: pan-y pinch-zoom; }
+
+/* ---------- Desktop and laptop screens that aren't very tall ----------
+   The card used to keep its full height whatever the window, so on a laptop its bottom (and the list of extras) ran off the
+   screen. It now scales its type and spacing with the window's height, drops the least important lines as space gets short,
+   and can never be taller than the screen. */
+@media (min-width: 900px) {
+  .film .panel { max-height: calc(100vh - 140px); overflow-y: auto; scrollbar-width: none; padding: clamp(16px, 3vh, 26px); }
+  .film .panel::-webkit-scrollbar { display: none; }
+  .film .panel h2 { font-size: clamp(1.45rem, min(3.4vw, 5.2vh), 2.5rem); margin-bottom: clamp(8px, 1.6vh, 14px); }
+  .film .panel p, .film .ticks li { font-size: clamp(.84rem, 2vh, 1rem); }
+  .film .panel p { margin-bottom: clamp(8px, 1.6vh, 14px); }
+  .film .ticks li { margin: clamp(5px, 1vh, 9px) 0; }
+}
+@media (min-width: 900px) and (max-height: 820px) { .film .panel .also { display: none; } }
+@media (min-width: 900px) and (max-height: 700px) { .film .ticks li:nth-child(n+3) { display: none; } .film .panel p ~ p { display: none; } }
+@media (min-width: 1100px) and (max-height: 780px) { .film .postcard { transform: rotate(-3deg) scale(.5); } }
+@media (min-width: 1100px) and (max-height: 640px) { .film .postcard { display: none; } }
