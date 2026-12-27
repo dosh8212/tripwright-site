@@ -3,7 +3,8 @@
 // repeated ones (palms, ferns, rocks) are drawn as instances so dozens cost about as much as one.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/addons/GLTFLoader.js';
-import { enrichMaterial } from './surface.js';
+import { enrichMaterial, weatherMaterial } from './surface.js';
+import { growPalm, growBush } from './fractal.js';
 
 const FILES = { palm: 'models/palm.glb', fern: 'models/fern.glb', rock: 'models/rock.glb', house: 'models/house.glb',
   lighthouse: 'models/lighthouse.glb', hut: 'models/hut.glb', bridge: 'models/bridge.glb', boat: 'models/boat.glb' };
@@ -48,6 +49,7 @@ function instances(model, matrices) {
     const im = new THREE.InstancedMesh(p.geometry, p.material, matrices.length);
     matrices.forEach((m, i) => im.setMatrixAt(i, tmp.multiplyMatrices(m, p.matrix)));
     im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    if (p.depth) im.customDepthMaterial = p.depth; // leaf cut-outs cast cut-out shadows
     group.add(im);
   });
   return group;
@@ -88,9 +90,14 @@ function loadAll(loader, names, models) {
       g.scene.traverse((o) => {
         if (!o.isMesh) return;
         if (o.geometry.attributes.uv && !o.geometry.attributes.uv1) o.geometry.setAttribute('uv1', o.geometry.attributes.uv); // occlusion map reads uv1
-        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => enrichMaterial(mm, leafy
-          ? { sss: mm.alphaTest > 0 ? 0x9ad23c : 0x3f5a1a, normal: 0.35, ao: 0.6, repeat: 2 }
-          : { normal: k === 'rock' ? 0.9 : 0.5, repeat: k === 'rock' ? 4 : 3, rough: k === 'boat' ? 0.8 : 1 }));
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => {
+          enrichMaterial(mm, leafy
+            ? { sss: mm.alphaTest > 0 ? 0x9ad23c : 0x3f5a1a, normal: 0.35, ao: 0.6, repeat: 2 }
+            : { normal: k === 'rock' ? 0.9 : 0.5, repeat: k === 'rock' ? 4 : 3, rough: k === 'boat' ? 0.8 : 1 });
+          // Procedural wood grain, plaster and weathering over the buildings, the port and the lighthouse
+          const kind = { house: 'plaster', lighthouse: 'plaster', hut: 'wood', bridge: 'wood', boat: 'wood' }[k];
+          if (kind) weatherMaterial(mm, kind, { minY: box.min.y, height: box.max.y - box.min.y }, 5 / Math.max(box.max.y - box.min.y, 1));
+        });
       });
       models[k] = { scene: g.scene, parts: parts(g.scene), size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
       res(next());
@@ -106,6 +113,8 @@ export async function dressIslands(islands) {
   await loadAll(loader, NATURE, models);
   if (!models.palm || !models.rock) return false;
 
+  // Fractal palms and bushes, grown from recursion (js/fractal.js): a few variants, shared by every island
+  const fPalms = [1, 2, 3].map((n) => growPalm(n * 17)), fBushes = [1, 2, 3].map((n) => growBush(n * 29));
   const buildings = loadAll(loader, BUILDINGS, models); // downloads while the plants are placed
   const tools = islands.map((g, idx) => {
     const cfg = DRESS[idx], rand = rng(101 + idx * 37);
@@ -149,9 +158,15 @@ export async function dressIslands(islands) {
 
     // Palms (each model is a small group of date palms with plants at their feet)
     const palmH = models.palm.size.y;
-    g.add(instances(models.palm, scatter(cfg.palms, (y, f) => y > 1.3 && y < 7 && f > 0.8, 60, 22).map(([x, y, z]) => M(x, y - 0.3, z, (11 + rand() * 5) / palmH))));
+    // Half the palms are the scanned grove, half are grown fractal palms in three shapes
+    const palmSpots = scatter(cfg.palms, (y, f) => y > 1.3 && y < 7 && f > 0.8, 60, 22);
+    g.add(instances(models.palm, palmSpots.filter((_, i) => i % 2 === 0).map(([x, y, z]) => M(x, y - 0.3, z, (11 + rand() * 5) / palmH))));
+    fPalms.forEach((fp, v) => g.add(instances(fp, palmSpots.filter((_, i) => i % 2 === 1 && ((i >> 1) % 3) === v).map(([x, y, z]) => M(x, y - 0.25, z, 10 + rand() * 5)))));
     // Ferns carpeting the ground
-    if (models.fern) g.add(instances(models.fern, scatter(cfg.ferns, (y, f) => y > 1.1 && f > 0.5, 60, 12).map(([x, y, z]) => M(x, y - 0.15, z, 3.5 + rand() * 3.5))));
+    // (a quarter of them are fractal bushes)
+    const fernSpots = scatter(cfg.ferns, (y, f) => y > 1.1 && f > 0.5, 60, 12);
+    if (models.fern) g.add(instances(models.fern, fernSpots.filter((_, i) => i % 4 !== 0).map(([x, y, z]) => M(x, y - 0.15, z, 3.5 + rand() * 3.5))));
+    fBushes.forEach((fb, v) => g.add(instances(fb, fernSpots.filter((_, i) => i % 4 === 0 && ((i >> 2) % 3) === v).map(([x, y, z]) => M(x, y - 0.1, z, 2.6 + rand() * 2)))));
     // Coastal rock shelves along the shore
     g.add(instances(models.rock, scatter(cfg.rocks, (y) => y > -0.8 && y < 1.6).map(([x, y, z]) => M(x, y - 0.5, z, 1.2 + rand() * 1.4, 1.3 + rand() * 1.6, (rand() - 0.5) * 0.3, (rand() - 0.5) * 0.3))));
     // Lighthouse Rock: stacked rock shelves build up the islet around the tower

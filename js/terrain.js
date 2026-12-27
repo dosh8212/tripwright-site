@@ -65,6 +65,19 @@ export function heightFn(opts) {
   };
 }
 
+/* Displacement of the shore: a height field (beach berms, wave-cut ripples and pebbly lumps) that lifts and lowers
+   the ground itself along the waterline. The vertex shader moves the vertices by it; the pixel shader tilts the
+   lighting by its slope, so the relief catches the sun at every scale. */
+const SHORE_GLSL = /* glsl */ `
+float shoreBand(float y){ return smoothstep(-1., -.15, y) * (1. - smoothstep(1.3, 3.2, y)); }
+float shoreH(vec2 p, float y){
+  float berm = fbm3(p * .33) * .7 + fbm3(p * .9 + 11.) * .3;
+  float ripple = sin(p.x * 1.7 + p.y * 1.1 + fbm3(p * .25) * 7.) * .5 + .5;
+  float pebble = vnoise(p * 3.1) * .5 + vnoise(p * 7.3) * .25;
+  return (berm * .26 + ripple * .07 * smoothstep(.9, .2, y) + pebble * .07 - .2) * shoreBand(y);
+}
+`;
+
 /** Adds fine ground detail (grain, mottling, rock strata, bumpy normals), caustics on the seabed,
     and a darker wet band at the waterline. */
 function addSeabedShader(material, rocky) {
@@ -72,10 +85,15 @@ function addSeabedShader(material, rocky) {
     shader.uniforms.uTime = seabed.time; shader.uniforms.uSun = seabed.sun;
     shader.uniforms.tRock = { value: rockTexture() }; shader.uniforms.uRocky = { value: rocky ? 1 : 0 };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNrm;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNrm;\n' + NOISE + SHORE_GLSL)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          vec3 w0 = (modelMatrix * vec4(transformed, 1.)).xyz;
+          transformed.y += shoreH(w0.xz, w0.y);
+        }
+        vWPos = (modelMatrix * vec4(transformed, 1.)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNrm; uniform float uTime, uSun, uRocky; uniform sampler2D tRock;\n' + NOISE)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos, vWNrm; uniform float uTime, uSun, uRocky; uniform sampler2D tRock;\n' + NOISE + SHORE_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float slopeW = 1. - vWNrm.y;
         float land = smoothstep(.3, 1.2, vWPos.y);
@@ -107,6 +125,12 @@ function addSeabedShader(material, rocky) {
           vec2 gr = vec2(fbm3(vWPos.xz * 1.6 + vec2(e, 0.)) - b0, fbm3(vWPos.xz * 1.6 + vec2(0., e)) - b0) / e;
           float amt = mix(.12, .5, smoothstep(.3, 1.2, vWPos.y)) * (1. + smoothstep(.32, .55, 1. - vWNrm.y));
           normal = normalize(normal - (viewMatrix * vec4(gr.x, 0., gr.y, 0.)).xyz * amt * .35);
+          // tilt by the slope of the displaced shore
+          {
+            float ee = .12, h0 = shoreH(vWPos.xz, vWPos.y);
+            vec2 gs = vec2(shoreH(vWPos.xz + vec2(ee, 0.), vWPos.y) - h0, shoreH(vWPos.xz + vec2(0., ee), vWPos.y) - h0) / ee;
+            normal = normalize(normal - (viewMatrix * vec4(gs.x, 0., gs.y, 0.)).xyz * 1.1);
+          }
           float sub2 = smoothstep(.1, -1., vWPos.y) * smoothstep(-18., -4., vWPos.y);
           float rc = cos(vWPos.x * .5 + vWPos.z * .85 + fbm3(vWPos.xz * .07) * 9. + fbm3(vWPos.xz * .4) * 1.5);
           normal = normalize(normal - (viewMatrix * vec4(.5 * rc, 0., .85 * rc, 0.)).xyz * .28 * sub2);

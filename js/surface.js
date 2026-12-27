@@ -92,3 +92,69 @@ export function enrichMaterial(m, opts = {}) {
   }
   m.needsUpdate = true;
 }
+
+/* Procedural paint and grain for buildings. Over the scanned texture it lays: planked wood with grain, knots and
+   seams; stucco and painted plaster with mottling, hairline cracks and chipped paint; salt stain along the
+   foot of every wall; and rain streaks running down from the eaves. The pattern also bumps the surface and
+   varies its shine, so the light catches the grain. All of it is computed in the shader from the model's own
+   coordinates, so it costs no textures. kind: 'wood' | 'plaster'. bounds: { minY, height } of the model. */
+let dummyBump = null;
+export function weatherMaterial(m, kind, bounds, unit = 1) {
+  if (!m.isMeshStandardMaterial) return;
+  if (!dummyBump) { dummyBump = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat); dummyBump.needsUpdate = true; }
+  m.bumpMap = dummyBump; m.bumpScale = 0; // switches on the bump code, which the pattern then feeds
+  const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey ? m.customProgramCacheKey() : '';
+  const wood = kind === 'wood' ? 1 : 0;
+  m.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    shader.uniforms.uBounds = { value: new THREE.Vector3(bounds.minY, Math.max(bounds.height, 0.001), unit) };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vOP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOP = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vOP; uniform vec3 uBounds;
+        float wh(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+        float wn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(wh(i), wh(i + vec2(1., 0.)), f.x), mix(wh(i + vec2(0., 1.)), wh(i + vec2(1., 1.)), f.x), f.y); }
+        float wf(vec2 p){ return wn(p) * .5 + wn(p * 2.1 + 7.) * .3 + wn(p * 4.3 + 3.) * .2; }
+        // the weathering pattern: returns albedo gain (x), roughness gain (y) and bump height (z)
+        vec3 weather(vec3 op, float wood){
+          float hn = clamp((op.y - uBounds.x) / uBounds.y, 0., 1.), u = uBounds.z;
+          vec3 q = op * u;
+          float gain = 1., rough = 1., bump = 0.;
+          if (wood > .5) {
+            float plank = floor(q.y * 2.5), seam = smoothstep(.05, 0., abs(fract(q.y * 2.5) - .5) - .45);
+            float tone = .8 + .35 * wh(vec2(plank, 3.));
+            float along = q.x + q.z * .8 + wh(vec2(plank, 9.)) * 20.;
+            float grain = wf(vec2(along * 1.5, q.y * 38. + plank * 7.));
+            float knot = smoothstep(.11, .02, length(vec2(fract(along * .22 + wh(vec2(plank, 5.))) - .5, fract(q.y * 2.5) - .5) * vec2(6., 1.))) * step(.8, wh(vec2(plank, 2.)));
+            gain = tone * (.78 + grain * .5) * (1. - seam * .5) * (1. - knot * .45);
+            rough = .85 + grain * .3; bump = grain * .5 - seam * .8 - knot * .4;
+          } else {
+            float mott = wf(q.xz * 3.3 + q.y * 2.1) , grit = wn((q.xz + q.y) * 55.);
+            float crack = smoothstep(.012, 0., abs(wn(q.xy * 6. + q.z * 3.) - .5) - .492) * smoothstep(.2, .7, wf(q.xy * 1.7));
+            float chip = smoothstep(.62, .8, wf(q.xy * 7.5 + 9.));
+            gain = (.86 + mott * .3) * (.95 + grit * .1) * (1. - crack * .5) * (1. - chip * .1);
+            rough = .8 + grit * .25 + chip * .15; bump = grit * .25 + mott * .25 - crack * .9 - chip * .5;
+          }
+          // salt stain and damp rising from the foot of the wall, then rain streaks from above
+          float foot = smoothstep(.28, 0., hn);
+          float streak = smoothstep(.45, .85, wn(vec2((q.x + q.z) * 11., q.y * 1.4))) * smoothstep(.1, .9, hn);
+          gain *= (1. - foot * (.18 + .25 * wn(q.xz * 9.))) * (1. - streak * .16);
+          rough = mix(rough, 1., foot * .5);
+          return vec3(gain, rough, bump);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 wthr = weather(vOP, ${wood.toFixed(1)});
+        diffuseColor.rgb *= wthr.x;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor * wthr.y, .15, 1.);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          float hh = wthr.z * .12;
+          normal = perturbNormalArb(-vViewPosition, normal, vec2(dFdx(hh), dFdy(hh)) * 90., faceDirection);
+        }`);
+  };
+  m.customProgramCacheKey = () => prevKey + 'weather' + kind + bounds.minY.toFixed(2) + bounds.height.toFixed(2) + unit;
+  m.needsUpdate = true;
+}

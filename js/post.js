@@ -18,20 +18,21 @@ export function createPost(renderer, mobile) {
   const blurA = new THREE.WebGLRenderTarget(4, 4, opts), blurB = new THREE.WebGLRenderTarget(4, 4, opts);
   const wideA = new THREE.WebGLRenderTarget(4, 4, opts), wideB = new THREE.WebGLRenderTarget(4, 4, opts); // 1/8 size
   const rays = new THREE.WebGLRenderTarget(4, 4, opts);
+  const streakA = new THREE.WebGLRenderTarget(4, 4, opts), streakB = new THREE.WebGLRenderTarget(4, 4, opts);
   const motion = new THREE.WebGLRenderTarget(4, 4, opts); // the scene after ambient occlusion and motion blur
 
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   const scene = new THREE.Scene(); scene.add(quad);
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-  const brightMat = pass(`uniform sampler2D tSrc; uniform vec2 texel; varying vec2 vUv;
+  const brightMat = pass(`uniform sampler2D tSrc; uniform vec2 texel; uniform float night; varying vec2 vUv;
     void main(){
       vec3 c = vec3(0.);
       for (int i = 0; i < 4; i++) { vec2 o = vec2(i == 1 || i == 3 ? 1. : -1., i >= 2 ? 1. : -1.) * texel; c += texture2D(tSrc, vUv + o).rgb; }
       c *= .25;
       float l = dot(c, vec3(.2126, .7152, .0722));
-      gl_FragColor = vec4(c * smoothstep(.9, 1.8, l), 1.);
-    }`, { tSrc: { value: null }, texel: { value: new THREE.Vector2() } });
+      gl_FragColor = vec4(c * smoothstep(mix(.9, .55, night), mix(1.8, 1.2, night), l), 1.);
+    }`, { tSrc: { value: null }, texel: { value: new THREE.Vector2() }, night: { value: 0 } });
 
   const blurMat = pass(`uniform sampler2D tSrc; uniform vec2 dir; varying vec2 vUv;
     void main(){
@@ -61,15 +62,18 @@ export function createPost(renderer, mobile) {
   // before the sea. Every pixel's world position is rebuilt from its depth (the sea from its plane, the sky
   // at infinity) and projected with last frame's camera: the gap is how far it moved, so the blur follows
   // the real motion of the camera, strongest on what is close as it sweeps past an island.
-  const TAPS = mobile ? 7 : 11, AO = mobile ? 6 : 10;
+  const TAPS = mobile ? 7 : 11, SLICES = mobile ? 2 : 3, STEPS = mobile ? 3 : 4;
   const motionMat = pass(`#define TAPS ${TAPS}
-    #define AO ${AO}
-    uniform sampler2D tSrc, tDepth; uniform mat4 invVP, prevVP, proj; uniform vec3 camPos; uniform float near, far, blur, maxBlur, aoAmount, aoRadius;
+    #define SLICES ${SLICES}
+    #define STEPS ${STEPS}
+    uniform sampler2D tSrc, tDepth; uniform mat4 invVP, prevVP, proj, invProj; uniform vec3 camPos; uniform float near, far, blur, maxBlur, aoAmount, aoRadius;
     uniform vec2 res; varying vec2 vUv;
     float lin(float d){ float z = d * 2. - 1.; return 2. * near * far / (far + near - z * (far - near)); }
+    vec3 vpos(vec2 uv, float d){ vec4 v = invProj * vec4(uv * 2. - 1., d * 2. - 1., 1.); return v.xyz / v.w; }
     float h21(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       float d = texture2D(tDepth, vUv).x;
+      vec3 P = vpos(vUv, d), Nraw = cross(dFdx(P), dFdy(P)); // derivatives must be taken outside any branch
       vec4 w = invVP * vec4(vUv * 2. - 1., d * 2. - 1., 1.); w /= w.w;
       bool land = d < .99999;
       vec3 dir = normalize(w.xyz - camPos);
@@ -87,26 +91,46 @@ export function createPost(renderer, mobile) {
       for (int i = 0; i < TAPS; i++) { float f = (float(i) + .5 + j) / float(TAPS) - .5; c += texture2D(tSrc, clamp(vUv + v * f, .001, .999)).rgb; }
       c /= float(TAPS);
       if (land && w.y > .05) {
-        // screen-space occlusion: nearby surfaces that sit in front of this pixel shade it
-        float z = lin(d), rr = aoRadius * proj[1][1] * .5 / z;
-        float occ = 0., ang = h21(gl_FragCoord.xy + 3.1) * 6.2832;
-        for (int i = 0; i < AO; i++) {
-          float f = (float(i) + .5) / float(AO), a = ang + f * 9.4248;
-          vec2 o = vec2(cos(a) * res.y / res.x, sin(a)) * rr * (.25 + .75 * f);
-          float dz = z - lin(texture2D(tDepth, clamp(vUv + o, .001, .999)).x);
-          occ += smoothstep(.08, .4, dz) * (1. - smoothstep(aoRadius * 1.2, aoRadius * 3., dz));
+        // Ground-truth ambient occlusion (GTAO): from the depth, find how far the surrounding land rises above
+        // the horizon in several directions, and integrate the sky left open over the surface's hemisphere.
+        vec3 V = normalize(-P);
+        vec3 N = normalize(Nraw + 1e-9);
+        if (dot(N, V) < 0.) N = -N;
+        float rad = aoRadius, stepPx = max(rad * proj[1][1] * .5 / -P.z, 2. / res.y);
+        float ang0 = h21(gl_FragCoord.xy) * 3.14159, jit = h21(gl_FragCoord.xy + 5.7);
+        float vis = 0.;
+        for (int s = 0; s < SLICES; s++) {
+          float phi = ang0 + float(s) * 3.14159 / float(SLICES);
+          vec2 dir = vec2(cos(phi), sin(phi));
+          vec2 duv = dir * vec2(res.y / res.x, 1.) * stepPx / float(STEPS);
+          float hc0 = -1., hc1 = -1.;
+          for (int j = 1; j <= STEPS; j++) {
+            float f = float(j) - 1. + jit;
+            vec2 o = duv * (f + 1.);
+            vec3 Sa = vpos(clamp(vUv + o, .001, .999), texture2D(tDepth, clamp(vUv + o, .001, .999)).x) - P;
+            vec3 Sb = vpos(clamp(vUv - o, .001, .999), texture2D(tDepth, clamp(vUv - o, .001, .999)).x) - P;
+            float la = length(Sa), lb = length(Sb);
+            hc0 = max(hc0, mix(dot(Sa / la, V), -1., clamp((la - rad * .4) / (rad * .6), 0., 1.)));
+            hc1 = max(hc1, mix(dot(Sb / lb, V), -1., clamp((lb - rad * .4) / (rad * .6), 0., 1.)));
+          }
+          vec3 sd = vec3(dir, 0.), od = sd - dot(sd, V) * V, ax = normalize(cross(sd, V));
+          vec3 pn = N - ax * dot(N, ax);
+          float pl = length(pn) + 1e-4, cn = clamp(dot(pn, V) / pl, -1., 1.), n = sign(dot(od, pn)) * acos(cn);
+          float h0 = n + max(-acos(clamp(hc1, -1., 1.)) - n, -1.5708), h1 = n + min(acos(clamp(hc0, -1., 1.)) - n, 1.5708);
+          vis += pl * .25 * ((-cos(2. * h0 - n) + cn + 2. * h0 * sin(n)) + (-cos(2. * h1 - n) + cn + 2. * h1 * sin(n)));
         }
-        c *= 1. - clamp(occ / float(AO) * 1.5, 0., .8) * aoAmount;
+        float ao = clamp(vis / float(SLICES), 0., 1.);
+        c *= mix(1., ao * ao * .5 + ao * .5, aoAmount); // a little extra for light bouncing in the hollows
       }
       gl_FragColor = vec4(c, 1.);
     }`, {
-    tSrc: { value: null }, tDepth: { value: null }, invVP: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() },
+    tSrc: { value: null }, tDepth: { value: null }, invVP: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() }, proj: { value: new THREE.Matrix4() }, invProj: { value: new THREE.Matrix4() },
     camPos: { value: new THREE.Vector3() }, near: { value: 1 }, far: { value: 6000 }, blur: { value: 0.5 }, maxBlur: { value: 0.03 },
-    aoAmount: { value: 0.75 }, aoRadius: { value: 0.9 }, res: { value: new THREE.Vector2(1, 1) },
+    aoAmount: { value: 0.9 }, aoRadius: { value: 1.4 }, res: { value: new THREE.Vector2(1, 1) },
   });
   const vp = new THREE.Matrix4(), prevVP = new THREE.Matrix4(); let havePrev = false;
 
-  const finalMat = pass(`uniform sampler2D tSrc, tBloom, tWide, tRays; uniform float exposure, time, warm, night; uniform vec2 res;
+  const finalMat = pass(`uniform sampler2D tSrc, tBloom, tWide, tRays, tStreak; uniform float exposure, time, warm, night, flare; uniform vec2 sunUv; uniform vec2 res;
     varying vec2 vUv;
     vec3 twFit(vec3 v){ vec3 a = v * (v + .0245786) - .000090537; vec3 b = v * (.983729 * v + .4329510) + .238081; return a / b; }
     vec3 twAces(vec3 c){
@@ -120,9 +144,25 @@ export function createPost(renderer, mobile) {
       // a whisper of lens fringing toward the edges
       vec2 off = (vUv - .5) * .0016;
       vec3 c = vec3(texture2D(tSrc, vUv + off).r, texture2D(tSrc, vUv).g, texture2D(tSrc, vUv - off).b);
-      c += texture2D(tBloom, vUv).rgb * .32 + texture2D(tWide, vUv).rgb * .3;
+      c += texture2D(tBloom, vUv).rgb * (.32 + night * .5) + texture2D(tWide, vUv).rgb * (.3 + night * .45);
       c += texture2D(tRays, vUv).rgb;
+      // Cinematic lens: halation (the warm red halo film gives bright lights), an anamorphic streak stretched
+      // sideways from the brightest points, and a few soft ghosts of the sun mirrored through the lens
+      vec3 wide = texture2D(tWide, vUv).rgb;
+      c += wide * vec3(.34, .09, .035) * .5;
+      c += texture2D(tStreak, vUv).rgb * vec3(.55, .75, 1.) * (.42 + night * .5);
+      if (flare > .001) {
+        vec2 gv = (.5 - vUv);
+        vec3 gh = vec3(0.);
+        for (int i = 1; i <= 3; i++) {
+          vec2 gp = vUv + gv * float(i) * .62;
+          float win = 1. - smoothstep(.0, .5, length(gp - .5));
+          gh += texture2D(tWide, gp).rgb * win * vec3(.5 + float(i) * .15, .8, 1.2 - float(i) * .12);
+        }
+        c += gh * flare * .55;
+      }
       c = twAces(c);
+      c = mix(c, c * c * (3. - 2. * c), .3); // a gentle S-curve: deeper shadows, brighter highlights
       // grade: warm the highlights, cool the shadows a touch, a little extra richness
       float l = dot(c, vec3(.2126, .7152, .0722));
       c = mix(c, c * vec3(1.05, 1.0, .93), smoothstep(.45, 1., l) * warm);
@@ -132,14 +172,21 @@ export function createPost(renderer, mobile) {
       // vignette and fine grain
       vec2 q = vUv - .5; q.x *= res.x / res.y;
       c *= 1. - smoothstep(.45, 1.15, length(q)) * .32;
-      c += (hash(vUv * res + fract(time) * 91.7) - .5) * .014;
+      c += (hash(floor(vUv * res * .75) + fract(time * 24.) * 91.7) - .5) * (.012 + .02 * (1. - abs(l - .45) * 1.6));
       gl_FragColor = vec4(c, 1.);
     }`, {
     tSrc: { value: null }, tBloom: { value: null }, tWide: { value: null }, tRays: { value: null },
+    tStreak: { value: null }, flare: { value: 0 }, sunUv: { value: new THREE.Vector2() },
     exposure: { value: 1 }, time: { value: 0 }, warm: { value: 1 }, night: { value: 0 }, res: { value: new THREE.Vector2(1, 1) },
   });
 
   function draw(mat, target) { quad.material = mat; renderer.setRenderTarget(target); renderer.render(scene, cam); }
+  // Sideways-only blur, repeated, for the anamorphic streak
+  function hblur(src, a, b, scale) {
+    blurMat.uniforms.tSrc.value = src.texture; blurMat.uniforms.dir.value.set(scale / src.width, 0); draw(blurMat, a);
+    blurMat.uniforms.tSrc.value = a.texture; blurMat.uniforms.dir.value.set(scale * 2.2 / a.width, 0); draw(blurMat, b);
+    blurMat.uniforms.tSrc.value = b.texture; blurMat.uniforms.dir.value.set(scale * 4.4 / b.width, 0); draw(blurMat, a);
+  }
   function blur(src, a, b, scale) {
     blurMat.uniforms.tSrc.value = src.texture; blurMat.uniforms.dir.value.set(scale / src.width, 0); draw(blurMat, a);
     blurMat.uniforms.tSrc.value = a.texture; blurMat.uniforms.dir.value.set(0, scale / a.height); draw(blurMat, b);
@@ -155,6 +202,7 @@ export function createPost(renderer, mobile) {
       hdr.setSize(w, h);
       const q = Math.max(1, Math.round(w / 4)), qh = Math.max(1, Math.round(h / 4));
       motion.setSize(w, h); motionMat.uniforms.res.value.set(w, h); raysMat.uniforms.aspect.value = w / h;
+      [streakA, streakB].forEach((t) => t.setSize(Math.max(1, q >> 1), Math.max(1, qh >> 1)));
       [bright, blurA, blurB, rays].forEach((t) => t.setSize(q, qh));
       [wideA, wideB].forEach((t) => t.setSize(Math.max(1, q >> 1), Math.max(1, qh >> 1)));
       finalMat.uniforms.res.value.set(w, h);
@@ -168,7 +216,7 @@ export function createPost(renderer, mobile) {
       const u = motionMat.uniforms;
       u.tDepth.value = depthTex; u.invVP.value.copy(vp).invert();
       u.prevVP.value.copy(havePrev ? prevVP : vp);
-      u.proj.value.copy(camera.projectionMatrix); u.camPos.value.copy(camera.position);
+      u.proj.value.copy(camera.projectionMatrix); u.invProj.value.copy(camera.projectionMatrixInverse); u.camPos.value.copy(camera.position);
       u.near.value = camera.near; u.far.value = camera.far;
       u.blur.value = amount * 0.5; // a half-open shutter
       u.maxBlur.value = mobile ? 0.022 : 0.032;
@@ -179,18 +227,20 @@ export function createPost(renderer, mobile) {
       state.time += dt;
       motionMat.uniforms.tSrc.value = hdr.texture; draw(motionMat, motion);
       const scene0 = motion.texture;
-      brightMat.uniforms.tSrc.value = scene0; brightMat.uniforms.texel.value.set(1 / hdr.width, 1 / hdr.height);
+      brightMat.uniforms.tSrc.value = scene0; brightMat.uniforms.night.value = state.night; brightMat.uniforms.texel.value.set(1 / hdr.width, 1 / hdr.height);
       raysMat.uniforms.time.value = state.time;
       draw(brightMat, bright);
       blur(bright, blurA, blurB, 1);
       blur(blurB, wideA, wideB, 2);
+      hblur(bright, streakA, streakB, 1.6);
       raysMat.uniforms.tSrc.value = bright.texture;
       raysMat.uniforms.sun.value.copy(state.sun);
       raysMat.uniforms.strength.value = state.sunVisible * (mobile ? 0.7 : 0.85);
       draw(raysMat, rays);
       Object.assign(finalMat.uniforms, {});
       finalMat.uniforms.tSrc.value = scene0; finalMat.uniforms.tBloom.value = blurB.texture;
-      finalMat.uniforms.tWide.value = wideB.texture; finalMat.uniforms.tRays.value = rays.texture;
+      finalMat.uniforms.tWide.value = wideB.texture; finalMat.uniforms.tStreak.value = streakA.texture;
+      finalMat.uniforms.flare.value = state.sunVisible * (1 - state.night); finalMat.uniforms.tRays.value = rays.texture;
       finalMat.uniforms.time.value = state.time; finalMat.uniforms.night.value = state.night;
       finalMat.uniforms.warm.value = 1 - state.night;
       draw(finalMat, null);

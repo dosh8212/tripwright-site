@@ -73,7 +73,7 @@ export function waveHeight(x, z, t, calmAt) {
 export function makeOcean(mobile) {
   const uniforms = {
     time: { value: 0 }, night: { value: 0 },
-    top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
+    top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonDir: { value: new THREE.Vector3(0, 1, 0) }, moonCol: { value: new THREE.Color(0xcfdcff) },
     fogCol: { value: new THREE.Color() }, fogNear: { value: 260 }, fogFar: { value: 1500 },
     tScene: { value: null }, tDepth: { value: null }, tRefl: { value: null }, reflVP: { value: new THREE.Matrix4() }, reflOn: { value: 0 }, res: { value: new THREE.Vector2(1, 1) },
     camNear: { value: 1 }, camFar: { value: 6000 },
@@ -98,16 +98,35 @@ export function makeOcean(mobile) {
       }`,
     fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}
       uniform float night, fogNear, fogFar, camNear, camFar;
-      uniform vec3 top, hor, sunCol, sunDir, fogCol;
+      uniform vec3 top, hor, sunCol, sunDir, fogCol, moonDir, moonCol;
       uniform sampler2D tScene, tDepth, tRefl; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res;
       varying vec3 vWorld; varying vec2 vBase; varying float vDist, vHeight;
 
       vec3 skyAt(vec3 d){
         vec3 c = mix(hor, top, pow(max(d.y, 0.), .45));
         float s = max(dot(d, sunDir), 0.);
-        return c + sunCol * pow(s, 24.) * .35 * (1. - night * .6);
+        float m = max(dot(d, moonDir), 0.);
+        return c + sunCol * pow(s, 24.) * .35 * (1. - night * .6) + moonCol * (pow(m, 600.) * 3. + pow(m, 30.) * .1) * night;
       }
       float lin(float d){ float z = d * 2. - 1.; return 2. * camNear * camFar / (camFar + camNear - z * (camFar - camNear)); }
+
+      // The current: a steady drift, deflected and swirled round each island, slowest right at the shore
+      vec2 flowAt(vec2 p){
+        vec2 f = vec2(.9, .35);
+        for (int i = 0; i < 7; i++) {
+          vec2 d = p - calmAt[i]; float r = max(length(d), 1.);
+          vec2 outv = d / r, swirl = vec2(-outv.y, outv.x);
+          f += outv * exp(-r / 55.) * .9 + swirl * exp(-r / 80.) * 1.1;
+          f *= mix(.45, 1., smoothstep(22., 75., r));
+        }
+        return f;
+      }
+      // Slope of two layers of noise, the fine ripples of the surface
+      vec2 ripples(vec2 w){
+        vec2 q1 = w * .32 + time * vec2(.04, .02), q2 = w * .85 - time * vec2(.03, -.04);
+        float e = .2, a0 = fbm3(q1), b0 = fbm3(q2);
+        return vec2(fbm3(q1 + vec2(e, 0.)) - a0, fbm3(q1 + vec2(0., e)) - a0) * 1.4 + vec2(fbm3(q2 + vec2(e, 0.)) - b0, fbm3(q2 + vec2(0., e)) - b0);
+      }
 
       void main(){
         // Swell normal, computed per pixel so short waves stay crisp
@@ -116,11 +135,13 @@ export function makeOcean(mobile) {
         calm(p);
         ${GLSL_WAVES}
         vec3 n = normalize(vec3(-N.x, 1. - N.y, -N.z));
-        // Fine ripples from two drifting layers of noise, fading with distance
+        // Fine ripples carried along by the current. A flow map (the current's direction at every point: a steady
+        // drift that bends round each island, with eddies in its lee) slides two copies of the ripple pattern along,
+        // fading one into the other so the ripples travel without ever stretching.
         float fade = 1. - smoothstep(40., 420., vDist);
-        vec2 q1 = vWorld.xz * .32 + time * vec2(.35, .22), q2 = vWorld.xz * .85 - time * vec2(.28, -.4);
-        float e = .2, a0 = fbm3(q1), b0 = fbm3(q2);
-        vec2 g = vec2(fbm3(q1 + vec2(e, 0.)) - a0, fbm3(q1 + vec2(0., e)) - a0) * 1.4 + vec2(fbm3(q2 + vec2(e, 0.)) - b0, fbm3(q2 + vec2(0., e)) - b0);
+        vec2 fl = flowAt(vWorld.xz);
+        float ph = time * .09, p0 = fract(ph), p1 = fract(ph + .5);
+        vec2 g = mix(ripples(vWorld.xz - fl * p0 * 14.), ripples(vWorld.xz - fl * p1 * 14.), abs(1. - 2. * p0));
         n = normalize(n + vec3(-g.x, 0., -g.y) * .8 * fade);
 
         vec3 V = normalize(cameraPosition - vWorld);
@@ -157,6 +178,9 @@ export function makeOcean(mobile) {
         // Sun glitter
         vec3 Hv = normalize(sunDir + V); float nh = max(dot(n, Hv), 0.);
         col += sunCol * (pow(nh, 700.) * 2.4 + pow(nh, 90.) * .3) * step(-.02, sunDir.y) * (1. - night);
+        // Moon glitter: at night the water shows only the moon, no stars
+        vec3 Hm = normalize(moonDir + V); float nm = max(dot(n, Hm), 0.);
+        col += moonCol * (pow(nm, 500.) * 1.4 + pow(nm, 70.) * .2) * night * step(0., moonDir.y);
         // Foam: along shores where the water is thin, and on the tallest crests
         float fn = fbm3(vWorld.xz * .55 + time * vec2(.25, .1)) + fbm3(vWorld.xz * 1.6 - time * .2) * .5;
         float shore = 1. - smoothstep(0., 1.1, depth);
