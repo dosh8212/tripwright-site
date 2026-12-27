@@ -167,6 +167,21 @@ export const wind = { time: { value: 0 }, strength: { value: 1 } };
 /** Makes a plant material move in the wind. The whole plant leans downwind in gusts, more toward its top (a
     bend that grows with height squared), each instance on its own phase so a grove ripples instead of
     nodding together, and leaves also flutter quickly. geometry gives the plant's height range. */
+/** Alpha-cut foliage: sharpens the leaf mask by how fast it changes across a pixel, so the cut-out edge stays crisp and keeps its
+    full coverage as the leaves shrink into the distance (plain alpha-test makes distant leaves thin out and shimmer). */
+export function alphaCut(m) {
+  if (m.userData.alphaCut) return;
+  m.userData.alphaCut = true;
+  const prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey ? m.customProgramCacheKey() : '';
+  m.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>',
+      `diffuseColor.a = clamp((diffuseColor.a - .5) / max(fwidth(diffuseColor.a), 1e-3) + .5, 0., 1.);\n#include <alphatest_fragment>`);
+  };
+  m.customProgramCacheKey = () => prevKey + 'acut';
+  m.needsUpdate = true;
+}
+
 export function windPatch(m, geometry, opts = {}) {
   if (m.userData.windPatched) return; // shared materials are patched once
   m.userData.windPatched = true;
@@ -179,7 +194,7 @@ export function windPatch(m, geometry, opts = {}) {
     shader.uniforms.uWTime = wind.time; shader.uniforms.uWStrength = wind.strength;
     shader.uniforms.uWB = { value: new THREE.Vector4(minY, height, sway, flutter) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uWTime, uWStrength; uniform vec4 uWB;')
+      .replace('#include <common>', '#include <common>\nuniform float uWTime, uWStrength; uniform vec4 uWB;\nvarying vec3 vWTilt;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
           float hh = clamp((position.y - uWB.x) / uWB.y, 0., 1.);
@@ -191,8 +206,16 @@ export function windPatch(m, geometry, opts = {}) {
           float sw = sin(uWTime * 1.25 + ph.x * .21 + ph.y * .17 + position.x * .3) * .5 + .5;
           transformed += vec3(.86, 0., .5) * (sw * .55 + gust * .45) * uWB.z * hh * hh * uWB.y * uWStrength;
           transformed += objectNormal * sin(uWTime * (5.5 + gust * 2.) + position.x * 4. + position.y * 2.5 + ph.x) * uWB.w * hh * uWB.y * uWStrength;
+          // how the leaf is tilting right now: the bend of the sway plus a quicker flutter, handed to the fragment shader
+          float fl = sin(uWTime * (4.6 + gust * 2.) + position.x * 3.1 + position.z * 2.3 + ph.x * .7), fl2 = cos(uWTime * (5.3 + gust) + position.y * 2.7 + position.z * 3.7 + ph.y * .5);
+          vWTilt = vec3(.86 * (sw - .5) * .5 + fl * .35 * step(.0001, uWB.w), .12 * fl2 * step(.0001, uWB.w), .5 * (sw - .5) * .5 + fl2 * .3 * step(.0001, uWB.w)) * (.25 + hh) * uWStrength;
         }`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWTilt;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        // Animated normals: the surface normal swings with the leaf's tilt, so light glints and slides across moving foliage
+        normal = normalize(normal + (viewMatrix * vec4(vWTilt, 0.)).xyz * .42);`);
   };
-  m.customProgramCacheKey = () => prevKey + 'wind' + minY.toFixed(2) + height.toFixed(2) + sway + flutter;
+  m.customProgramCacheKey = () => prevKey + 'windN' + minY.toFixed(2) + height.toFixed(2) + sway + flutter;
   m.needsUpdate = true;
 }

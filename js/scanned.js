@@ -3,7 +3,7 @@
 // repeated ones (palms, ferns, rocks) are drawn as instances so dozens cost about as much as one.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/addons/GLTFLoader.js';
-import { enrichMaterial, weatherMaterial, windPatch } from './surface.js';
+import { enrichMaterial, weatherMaterial, windPatch, alphaCut } from './surface.js';
 import { growPalm, growBush } from './fractal.js';
 
 const FILES = { palm: 'models/palm.glb', fern: 'models/fern.glb', rock: 'models/rock.glb', house: 'models/house.glb',
@@ -100,6 +100,7 @@ function loadAll(loader, names, models) {
           if (kind) weatherMaterial(mm, kind, { minY: box.min.y, height: box.max.y - box.min.y }, 5 / Math.max(box.max.y - box.min.y, 1));
         });
       });
+      if (leafy) g.scene.traverse((o) => { if (o.isMesh) (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => { if (mm.alphaTest > 0) alphaCut(mm); }); });
       const pp = parts(g.scene);
       if (leafy) pp.forEach((p) => (Array.isArray(p.material) ? p.material : [p.material]).forEach((mm) => windPatch(mm, p.geometry, { sway: k === 'palm' ? 0.03 : 0.025, flutter: mm.alphaTest > 0 ? 0.012 : 0 })));
       models[k] = { scene: g.scene, parts: pp, size: box.getSize(new THREE.Vector3()), min: box.min.clone() };

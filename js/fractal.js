@@ -5,7 +5,7 @@
 // have real outlines and see-through gaps instead of solid slabs. A few variants of each are grown once and
 // drawn as instances. Each result is shaped like a scanned model: { parts, size, min } with height 1 at base 0.
 import * as THREE from '../vendor/three.module.min.js';
-import { enrichMaterial, windPatch } from './surface.js';
+import { enrichMaterial, windPatch, alphaCut } from './surface.js';
 
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }
 
@@ -96,6 +96,7 @@ function leafMaterial(map) {
   const m = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.62, metalness: 0 });
   m.alphaToCoverage = true;
   enrichMaterial(m, { sss: 0xa8d848, normal: 0.25, ao: 0.5, repeat: 1 });
+  alphaCut(m);
   return m;
 }
 function depthFor(map) { return new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5, side: THREE.DoubleSide }); }
@@ -143,10 +144,11 @@ export function growPalm(seed) {
     const a = rand() * 6.28, p = crown.clone().add(new THREE.Vector3(Math.cos(a) * 0.45, -0.4 - rand() * 0.2, Math.sin(a) * 0.45));
     wood.tube([p.clone(), p.clone().add(new THREE.Vector3(0, -0.34, 0)), p.clone().add(new THREE.Vector3(0, -0.5, 0))], [0.2, 0.2, 0.02], 5, new THREE.Color(0x5e4a2c), 1);
   }
-  const FR = 13;
-  for (let f = 0; f < FR; f++) {
-    const az = (f / FR) * Math.PI * 2 + (rand() - 0.5) * 0.4, pitch = 0.95 - (f % 3) * 0.42 + (rand() - 0.5) * 0.3 - lean * 0.1;
-    const L = 4.6 + rand() * 1.6, out = new THREE.Vector3(Math.cos(az), 0, Math.sin(az));
+  const FR = 13, DRY = 4; // green fronds, then a skirt of dry, hanging ones under the crown
+  for (let f = 0; f < FR + DRY; f++) {
+    const dry = f >= FR;
+    const az = (f / FR) * Math.PI * 2 + (rand() - 0.5) * 0.4, pitch = dry ? -0.95 - rand() * 0.25 : 0.95 - (f % 3) * 0.42 + (rand() - 0.5) * 0.3 - lean * 0.1;
+    const L = (dry ? 3.2 : 4.6) + rand() * 1.6, out = new THREE.Vector3(Math.cos(az), 0, Math.sin(az));
     const d0 = out.clone().multiplyScalar(Math.cos(pitch)).setY(Math.sin(pitch));
     const spine = [], N = 14;
     for (let i = 0; i <= N; i++) {
@@ -164,7 +166,7 @@ export function growPalm(seed) {
         const p2 = p.clone().addScaledVector(dir, len).add(new THREE.Vector3(0, -len * 0.5, 0));
         const p1 = p.clone().addScaledVector(dir, len * 0.5).add(new THREE.Vector3(0, -len * 0.07, 0));
         const w = T.clone().multiplyScalar(0.16 * (1 + rand() * 0.2));
-        leaves.card(p, p1, p2, w, tint(rand, 0xffffff, 0.3));
+        leaves.card(p, p1, p2, w, dry ? tint(rand, 0xd3b27a, 0.25) : tint(rand, 0xffffff, 0.3));
       }
     }
     // the tip of the frond: one leaflet pointing straight on

@@ -70,7 +70,7 @@ function makeSky(mobile) {
         float s = max(dot(vDir, sunDir), 0.);
         col += sunCol * (pow(s, 900.) * 3. + pow(s, 24.) * .45 * (1. - night * .6) + pow(s, 5.) * .08 * (1. - night));
         float mm = max(dot(vDir, moonDir), 0.);
-        col += vec3(.81, .86, 1.) * (pow(mm, 1800.) * 5. + pow(mm, 60.) * .1 + pow(mm, 8.) * .02) * night;
+        col += vec3(.81, .86, 1.) * (pow(mm, 1800.) * 5. + pow(mm, 60.) * .16 + pow(mm, 8.) * .035 + pow(mm, 2.2) * .012) * night; // the disc, its halo and a wide wash of moonlit sky
         // Volumetric haze: a sunlit veil low over the horizon, brightest looking toward the sun
         float hz = pow(1. - clamp(vDir.y, 0., 1.), 6.);
         col += (sunCol * (pow(s, 4.) * .55 + .06) + hor * .1) * hz * (1. - night * .85) * smoothstep(-.1, .1, sunDir.y);
@@ -269,6 +269,7 @@ export function createWorld(canvas) {
   bird.traverse((m) => { if (m.isMesh) { m.material.colorWrite = false; m.material.depthWrite = false; } });
   let birdFallback = false;
 
+  const tmpDir = new THREE.Vector3(), tmpUp = new THREE.Vector3(0, 1, 0), tmpMoon = new THREE.Vector3();
   let golden = 0;
   const state = { time: 0, camPos: new THREE.Vector3(-30, 140, 190), look: new THREE.Vector3(0, 90, 0), roll: 0, lastTan: new THREE.Vector3(0, 0, -1), frameX: 0, frameY: 0 };
   const sunCol = new THREE.Color(), horCol = new THREE.Color(), topCol = new THREE.Color();
@@ -310,9 +311,14 @@ export function createWorld(canvas) {
     hemi.groundColor.setHex(0x2a6f8a).lerp(tmpB.setHex(0xe6cfa0), 0.5).multiply(tmpA.copy(sunCol).lerp(tmpB.setHex(0xffffff), 0.35)).multiplyScalar(0.35 + 0.65 * (1 - night));
     // Shadows cover the island in view (or the bird at departure)
     const focus = film >= 1 ? ISLANDS[Math.min(Math.floor(film + 0.45), 7) - 1] || ISLANDS[6] : state.look;
-    sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(dir.y > 0.05 ? dir : new THREE.Vector3(0, 1, 0), 300);
+    // Moonlight: as night falls the shadow-casting light becomes the moon, so trees and buildings throw soft, cool shadows by moonlight
+    const mw = THREE.MathUtils.smoothstep(night, 0.3, 0.7);
+    sun.target.position.copy(focus);
+    tmpDir.copy(dir.y > 0.05 ? dir : tmpUp).lerp(tmpMoon.copy(moon.position).normalize(), mw).normalize();
+    sun.position.copy(focus).addScaledVector(tmpDir, 300);
+    sun.color.lerp(tmpA.setHex(0x9db8ff), mw); sun.intensity = THREE.MathUtils.lerp(sun.intensity, night * 1.9, mw);
     hemi.color.copy(topCol).lerp(new THREE.Color(0xffffff), 0.5); hemi.intensity = 0.3 + (1 - night) * 0.4 + night * 0.55; // the sky map (below) supplies the rest of the ambient light
-    moon.intensity = night * 2.6;
+    moon.intensity = night * (2.6 - 1.7 * mw); // the shadow light carries most of the moonlight at night; this one adds cool fill
     stars.material.opacity = Math.max(0, night - 0.1) * 1.1;
     clouds.mats.forEach((m) => { m.color.copy(horCol).lerp(new THREE.Color(0xffffff), 0.6 - night * 0.5); });
     return night;
@@ -522,5 +528,5 @@ export function createWorld(canvas) {
   // Everything the tour needs: the models on every island and the gull's clips (or their failure), capped so a slow network never blocks the page for long
   const gullLoaded = new Promise((r) => { const t = setInterval(() => { if (filmGull.allLoaded) { clearInterval(t); r(); } }, 120); });
   const loaded = Promise.race([Promise.all([dressed, gullLoaded]), new Promise((r) => setTimeout(r, 20000))]);
-  return { render, resize, setFrame, ready, loaded };
+  return { render, resize, setFrame, ready, loaded, adaptedLevel: post.adaptedLevel };
 }

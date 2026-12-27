@@ -21,6 +21,31 @@ export function createPost(renderer, mobile) {
   const streakA = new THREE.WebGLRenderTarget(4, 4, opts), streakB = new THREE.WebGLRenderTarget(4, 4, opts);
   const motion = new THREE.WebGLRenderTarget(4, 4, opts); // the scene after ambient occlusion and motion blur
 
+  // Eye adaptation: the scene's average brightness (a log-average over a grid of taps, weighted toward the middle) is measured into
+  // a 1x1 texture, then eased toward over time (quicker to stop down in bright light than to open up in the dark), and the final pass
+  // scales the exposure by how far that is from a comfortable level
+  const m1 = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
+  const meter = new THREE.WebGLRenderTarget(1, 1, m1);
+  let adaptA = new THREE.WebGLRenderTarget(1, 1, m1), adaptB = new THREE.WebGLRenderTarget(1, 1, m1), adaptFirst = true;
+  const meterMat = pass(`uniform sampler2D tSrc; varying vec2 vUv;
+    void main(){
+      float s = 0., ws = 0.;
+      for (int y = 0; y < ${mobile ? 8 : 10}; y++) for (int x = 0; x < ${mobile ? 8 : 10}; x++) {
+        vec2 uv = (vec2(float(x), float(y)) + .5) / ${mobile ? '8.' : '10.'};
+        float w = 1. - .55 * clamp(length(uv - .5) * 1.4, 0., 1.);
+        vec3 c = texture2D(tSrc, uv).rgb;
+        s += log(1e-3 + min(dot(c, vec3(.2126, .7152, .0722)), 8.)) * w; ws += w;
+      }
+      gl_FragColor = vec4(exp(s / ws), 0., 0., 1.);
+    }`, { tSrc: { value: null } });
+  const adaptMat = pass(`uniform sampler2D tMeter, tPrev; uniform float dt, first; varying vec2 vUv;
+    void main(){
+      float m = texture2D(tMeter, vec2(.5)).r, p = texture2D(tPrev, vec2(.5)).r;
+      if (first > .5) p = m;
+      float k = m > p ? 2.2 : .9; // brighter light: the eye stops down quickly; darker: it opens up slowly
+      gl_FragColor = vec4(p + (m - p) * (1. - exp(-dt * k)), 0., 0., 1.);
+    }`, { tMeter: { value: meter.texture }, tPrev: { value: null }, dt: { value: 0.016 }, first: { value: 1 } });
+
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   const scene = new THREE.Scene(); scene.add(quad);
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -132,17 +157,19 @@ export function createPost(renderer, mobile) {
   });
   const vp = new THREE.Matrix4(), prevVP = new THREE.Matrix4(); let havePrev = false;
 
-  const finalMat = pass(`uniform sampler2D tSrc, tBloom, tWide, tRays, tStreak; uniform float exposure, time, warm, night, flare; uniform vec2 sunUv; uniform vec2 res;
+  const finalMat = pass(`uniform sampler2D tSrc, tBloom, tWide, tRays, tStreak, tAdapt; uniform float exposure, time, warm, night, flare, adaptKey, adaptAmt; uniform vec2 sunUv; uniform vec2 res;
     varying vec2 vUv;
+    float gEv = 1.;
     vec3 twFit(vec3 v){ vec3 a = v * (v + .0245786) - .000090537; vec3 b = v * (.983729 * v + .4329510) + .238081; return a / b; }
     vec3 twAces(vec3 c){
       const mat3 inM = mat3(.59719, .07600, .02840, .35458, .90834, .13383, .04823, .01566, .83777);
       const mat3 outM = mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602);
-      c = outM * twFit(inM * (c * exposure / .6)); return clamp(c, 0., 1.);
+      c = outM * twFit(inM * (c * exposure * gEv / .6)); return clamp(c, 0., 1.);
     }
     vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c)); }
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
+      gEv = clamp(pow(adaptKey / max(texture2D(tAdapt, vec2(.5)).r, .01), adaptAmt), .8, 1.4);
       // a whisper of lens fringing toward the edges
       vec2 off = (vUv - .5) * .0016;
       vec3 c = vec3(texture2D(tSrc, vUv + off).r, texture2D(tSrc, vUv).g, texture2D(tSrc, vUv - off).b);
@@ -182,6 +209,7 @@ export function createPost(renderer, mobile) {
     }`, {
     tSrc: { value: null }, tBloom: { value: null }, tWide: { value: null }, tRays: { value: null },
     tStreak: { value: null }, flare: { value: 0 }, sunUv: { value: new THREE.Vector2() },
+    tAdapt: { value: null }, adaptKey: { value: 0.42 }, adaptAmt: { value: 0.5 },
     exposure: { value: 1 }, time: { value: 0 }, warm: { value: 1 }, night: { value: 0 }, res: { value: new THREE.Vector2(1, 1) },
   });
 
@@ -197,9 +225,12 @@ export function createPost(renderer, mobile) {
     blurMat.uniforms.tSrc.value = a.texture; blurMat.uniforms.dir.value.set(0, scale / a.height); draw(blurMat, b);
   }
 
+  /** The adapted scene brightness (for tuning only). */
+  function adaptedLevel() { const px = new Uint16Array(4); renderer.readRenderTargetPixels(adaptB, 0, 0, 1, 1, px); return THREE.DataUtils.fromHalfFloat(px[0]); }
   const state = { sun: new THREE.Vector2(0.5, 0.5), sunVisible: 0, night: 0, time: 0 };
 
   return {
+    adaptedLevel,
     /** The target the scene should be drawn into. */
     target: hdr,
     /** Sizes every buffer to the drawing buffer. */
@@ -246,7 +277,14 @@ export function createPost(renderer, mobile) {
       finalMat.uniforms.tSrc.value = scene0; finalMat.uniforms.tBloom.value = blurB.texture;
       finalMat.uniforms.tWide.value = wideB.texture; finalMat.uniforms.tStreak.value = streakA.texture;
       finalMat.uniforms.flare.value = state.sunVisible * (1 - state.night); finalMat.uniforms.tRays.value = rays.texture;
-      finalMat.uniforms.exposure.value = 1 + state.night * 0.7; // a brighter exposure at night, like a long exposure
+      // measure the scene's brightness, ease the adapted level toward it, and let the final pass expose for that
+      meterMat.uniforms.tSrc.value = scene0; draw(meterMat, meter);
+      adaptMat.uniforms.tPrev.value = adaptB.texture; adaptMat.uniforms.dt.value = Math.min(dt, 0.1); adaptMat.uniforms.first.value = adaptFirst ? 1 : 0; adaptFirst = false;
+      draw(adaptMat, adaptA);
+      finalMat.uniforms.tAdapt.value = adaptA.texture;
+      { const t = adaptA; adaptA = adaptB; adaptB = t; } // next frame reads this frame's result
+      finalMat.uniforms.tAdapt.value = adaptB.texture;
+      finalMat.uniforms.exposure.value = 1 + state.night * 0.3; // the eye adaptation supplies the rest of the night's brightening
       finalMat.uniforms.time.value = state.time; finalMat.uniforms.night.value = state.night;
       finalMat.uniforms.warm.value = (1 - state.night) * (1 + (state.golden || 0) * 0.9);
       draw(finalMat, null);
