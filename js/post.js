@@ -243,6 +243,7 @@ export function createPost(renderer, mobile) {
       finalMat.uniforms.tSrc.value = scene0; finalMat.uniforms.tBloom.value = blurB.texture;
       finalMat.uniforms.tWide.value = wideB.texture; finalMat.uniforms.tStreak.value = streakA.texture;
       finalMat.uniforms.flare.value = state.sunVisible * (1 - state.night); finalMat.uniforms.tRays.value = rays.texture;
+      finalMat.uniforms.exposure.value = 1 + state.night * 0.7; // a brighter exposure at night, like a long exposure
       finalMat.uniforms.time.value = state.time; finalMat.uniforms.night.value = state.night;
       finalMat.uniforms.warm.value = (1 - state.night) * (1 + (state.golden || 0) * 0.9);
       draw(finalMat, null);

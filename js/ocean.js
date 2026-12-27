@@ -166,10 +166,10 @@ export function makeOcean(mobile) {
         if (sd < vDist) { ruv = uv; sd = lin(texture2D(tDepth, uv).x); }
         float thick = max(sd - vDist, 0.);
         float depth = thick * clamp(V.y + .12, .12, 1.);
-        vec3 below = texture2D(tScene, ruv).rgb * mix(1., .35, night);
+        vec3 below = texture2D(tScene, ruv).rgb * mix(1., .65, night);
         vec3 absorb = exp(-(depth * .5 + thick * .5) * vec3(.3, .045, .04));
-        vec3 deepCol = vec3(.01, .15, .2) * (1. - night * .75);
-        vec3 scatter = mix(vec3(.06, .56, .52), deepCol, 1. - exp(-depth * .075 - thick * .025)) * (1. - night * .9);
+        vec3 deepCol = vec3(.01, .15, .2) * (1. - night * .45);
+        vec3 scatter = mix(vec3(.06, .56, .52), deepCol, 1. - exp(-depth * .075 - thick * .025)) * (1. - night * .62);
         vec3 refr = below * absorb + scatter * (1. - absorb);
         vec3 col = mix(refr, refl, F);
 

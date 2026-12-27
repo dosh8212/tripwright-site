@@ -22,7 +22,7 @@ const SKIES = [
   { top: 0x4fa0d8, hor: 0xe6f4ea, sun: 0xfff1c8, elev: 0.6, night: 0 },     // snapshot key: afternoon
   { top: 0x5a7fc0, hor: 0xffc98a, sun: 0xffb46b, elev: 0.2, night: 0 },     // twin isles: golden hour
   { top: 0x3b3f7a, hor: 0xff8a66, sun: 0xff6f4a, elev: 0.03, night: 0.3 },  // harbor isle: sunset
-  { top: 0x050c1f, hor: 0x1d2f57, sun: 0x9fb4ff, elev: -0.3, night: 1 },    // lighthouse rock: night
+  { top: 0x0d1c42, hor: 0x2e4b84, sun: 0x9fb4ff, elev: -0.3, night: 1 },    // lighthouse rock: night
   { top: 0x3c5d9a, hor: 0xffb88c, sun: 0xffcf9e, elev: 0.08, night: 0.25 }, // home port: next dawn
 ];
 
@@ -303,8 +303,8 @@ export function createWorld(canvas) {
     // Shadows cover the island in view (or the bird at departure)
     const focus = film >= 1 ? ISLANDS[Math.min(Math.floor(film + 0.45), 7) - 1] || ISLANDS[6] : state.look;
     sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(dir.y > 0.05 ? dir : new THREE.Vector3(0, 1, 0), 300);
-    hemi.color.copy(topCol).lerp(new THREE.Color(0xffffff), 0.5); hemi.intensity = 0.3 + (1 - night) * 0.4; // the sky map (below) supplies the rest of the ambient light
-    moon.intensity = night * 0.9;
+    hemi.color.copy(topCol).lerp(new THREE.Color(0xffffff), 0.5); hemi.intensity = 0.3 + (1 - night) * 0.4 + night * 0.55; // the sky map (below) supplies the rest of the ambient light
+    moon.intensity = night * 2.6;
     stars.material.opacity = Math.max(0, night - 0.1) * 1.1;
     clouds.mats.forEach((m) => { m.color.copy(horCol).lerp(new THREE.Color(0xffffff), 0.6 - night * 0.5); });
     return night;
