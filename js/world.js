@@ -350,7 +350,7 @@ export function createWorld(canvas) {
     const seaward = new THREE.Vector3().subVectors(perch, ISLANDS[6]).setY(0).normalize();
     // Bank into turns: compare heading with last frame's heading.
     const turn = state.lastTan.x * tan.z - state.lastTan.z * tan.x;
-    state.roll = THREE.MathUtils.lerp(state.roll, THREE.MathUtils.clamp(-turn * 40, -0.7, 0.7), 0.08) * (1 - land);
+    state.roll = THREE.MathUtils.lerp(state.roll, THREE.MathUtils.clamp(-turn * 40, -0.7, 0.7), 1 - Math.exp(-dt * 5)) * (1 - land);
     state.lastTan.copy(tan);
     const base = pos.clone(); // where the camera stays once the gull heads off
     bird.position.copy(pos);

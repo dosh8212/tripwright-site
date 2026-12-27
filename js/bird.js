@@ -320,7 +320,7 @@ function makeWing(side, upperMat, underMat, featherMat) {
   const ss = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
   /** Bends the wing: each column is placed from the previous one at the angle for its span position. */
-  function bend(shoulder, wrist, tip, sweep, twist = 0) {
+  function bend(shoulder, wrist, tip, sweep, twist = 0, normals = true) {
     let x = 0, y = 0, z = 0;
     for (let c = 0; c <= COLS; c++) {
       const s = c / COLS;
@@ -342,7 +342,7 @@ function makeWing(side, upperMat, underMat, featherMat) {
       }
     }
     pos.needsUpdate = true;
-    geo.computeVertexNormals();
+    if (normals) geo.computeVertexNormals(); // the costly part: the high-poly wing does it every other frame
     if (blades) blades.userData.place(pos);
   }
   return { mesh, bend };
@@ -351,7 +351,7 @@ function makeWing(side, upperMat, underMat, featherMat) {
 /** Creates the bird. Call bird.flap(dt, effort, legs, fold) every frame; effort 0 = glide, 1 = hard flapping. */
 export function createBird(detail = 0) {
   // detail 0: the light bird; 1: richer mesh for phones; 2: high-poly with individually grown feathers
-  COLS = [32, 64, 112][detail]; ROWS = [8, 14, 26][detail];
+  COLS = [32, 56, 84][detail]; ROWS = [8, 12, 18][detail];
   const extras = (m, o) => enrichMaterial(m, Object.assign({ noAO: true, normal: 0.18, repeat: 5, rough: 1 }, o));
   // A little emissive lift stands in for light bounced up off the sea onto white undersides
   const feathers = (map, side, lift) => new THREE.MeshPhysicalMaterial({
@@ -426,12 +426,17 @@ export function createBird(detail = 0) {
   const right = makeWing(1, upperMat, underMat, featherMat), left = makeWing(-1, upperMat, underMat, featherMat);
   [right, left].forEach((w) => { w.mesh.position.set(0, 0.2, 0.15); body.add(w.mesh); });
 
+  const effort0 = 0.5;
   let phase = 0, ampS = 0.3, beats = 0, glideLeft = 0, lastSin = 0;
   /** Flies like a gull: a few deep wingbeats, then a long glide on stiff, slightly raised wings.
       The wrist and tip lag the shoulder, the outer wing twists through each stroke, and the
       wingtips sweep back on the upstroke. effort 0 = mostly gliding, 1 = flapping hard (climbing,
       landing). legs (0..1) lowers the legs to land; fold (0..1) folds the wings back along the body. */
-  bird.flap = (dt, effort, legs = 0, fold = 0) => {
+  let effS = effort0, tick = 0, gS = 0;
+  bird.flap = (dt, effortIn, legs = 0, fold = 0) => {
+    effS += (effortIn - effS) * (1 - Math.exp(-dt * 2.5)); // effort changes gradually, so the wingbeat never lurches
+    const effort = detail > 0 ? effS : effortIn;
+    const normals = detail === 0 || (++tick & 1) === 0;
     // flap-and-glide rhythm: count beats, then glide for a while unless working hard
     const hard = effort > 0.75 || legs > 0;
     if (glideLeft > 0 && !hard) glideLeft -= dt;
@@ -445,16 +450,17 @@ export function createBird(detail = 0) {
     const gliding = glideLeft > 0 && !hard;
     const ampTarget = gliding ? 0.025 : 0.22 + effort * 0.5;
     ampS += (ampTarget - ampS) * (1 - Math.exp(-dt * (gliding ? 3 : 6)));
-    const amp = ampS, s = gliding ? Math.sin(phase) * 0.15 : sn;
+    gS += ((gliding ? 1 : 0) - gS) * (1 - Math.exp(-dt * 3.5)); // flapping and gliding blend, so the pose never snaps
+    const amp = ampS, s = sn * (1 - gS * 0.85);
     const down = Math.cos(phase); // >0 while the wing is moving down
-    const shoulder = s * amp + (gliding ? 0.14 : 0.1);
-    const wrist = Math.sin(phase - 0.7) * amp * 0.75 - 0.06 - (s < 0 ? 0 : amp * 0.2);
-    const tip = Math.sin(phase - 1.3) * amp * 0.6 + (gliding ? -0.02 : 0.04);
-    const sweep = 0.14 + (gliding ? 0.06 : 0) + Math.max(0, -down) * 0.3 * amp; // tips swept back on the upstroke
+    const shoulder = s * amp + 0.1 + gS * 0.04;
+    const wrist = Math.sin(phase - 0.7) * amp * 0.75 - 0.06 - (s < 0 ? 0 : amp * 0.2 * (1 - gS));
+    const tip = Math.sin(phase - 1.3) * amp * 0.6 + 0.04 - gS * 0.06;
+    const sweep = 0.14 + gS * 0.06 + Math.max(0, -down) * 0.3 * amp; // tips swept back on the upstroke
     const twist = -down * amp * 0.55 + legs * 0.35; // flare: wings tilt up to brake when landing
     const L = THREE.MathUtils.lerp, f = fold * fold * (3 - 2 * fold);
-    right.bend(L(shoulder, -0.12, f), L(wrist, 0.04, f), L(tip, 0.02, f), L(sweep, 0, f), L(twist, 0, f));
-    left.bend(L(shoulder, -0.12, f), L(wrist, 0.04, f), L(tip, 0.02, f), L(sweep, 0, f), L(twist, 0, f));
+    right.bend(L(shoulder, -0.12, f), L(wrist, 0.04, f), L(tip, 0.02, f), L(sweep, 0, f), L(twist, 0, f), normals);
+    left.bend(L(shoulder, -0.12, f), L(wrist, 0.04, f), L(tip, 0.02, f), L(sweep, 0, f), L(twist, 0, f), normals);
     [right, left].forEach((w, k) => {
       const side = k ? -1 : 1;
       // swing the wing back to lie along the body, its outer edge tilted down over the flank
