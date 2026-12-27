@@ -38,16 +38,16 @@ export function makeParticles(mobile) {
         vec4 mv = viewMatrix * vec4(wp, 1.);
         gl_Position = projectionMatrix * mv;
         float d = -mv.z;
-        float size = vKind > .5 ? 26. + seed.y * 22. : 1.6 + seed.y * 2.4;
+        float size = vKind > .5 ? 26. + seed.y * 22. : 1.2 + seed.y * 1.6;
         gl_PointSize = clamp(size * scale / max(d, 1.), 1.5, vKind > .5 ? 90. : 14.);
         vec3 toP = normalize(wp - cam);
         // brightest when looking toward the sun (light scattered forward)
         float fwd = pow(max(dot(toP, sunDir), 0.), 3.);
-        vLit = (.25 + fwd * 1.6) * (1. - night * .85) * smoothstep(-.05, .2, sunDir.y);
+        vLit = (.2 + fwd * .6) * (1. - night * .85) * smoothstep(-.05, .2, sunDir.y);
         float edge = 1. - smoothstep(.35, .5, max(max(abs(rel.x) / box.x, abs(rel.z) / box.z), abs(rel.y) / box.y));
         float near = smoothstep(1.5, 6., d);
         float tw = .6 + .4 * sin(time * (1.5 + seed.z * 3.) + seed.x * 60.);
-        vA = edge * near * (vKind > .5 ? .09 : .55 * tw) * amount;
+        vA = edge * near * (vKind > .5 ? .07 : .22 * (.8 + .2 * tw)) * amount;
         if (mv.z > 0.) vA = 0.;
       }`,
     fragmentShader: /* glsl */ `

@@ -47,8 +47,8 @@ export function surfaceMaps() {
     const l = Math.hypot(dx, dy, 1);
     nrm[i] = (-dx / l * 0.5 + 0.5) * 255; nrm[i + 1] = (-dy / l * 0.5 + 0.5) * 255; nrm[i + 2] = (1 / l * 0.5 + 0.5) * 255; nrm[i + 3] = 255;
     // roughness lives in the green channel (glTF layout): mostly dull, with some smoother patches
-    const r = 0.62 + (fbm(x, y, 31, 3, 4) - 0.5) * 0.7 + (h[y * N + x] - 0.5) * 0.25;
-    rgh[i] = 0; rgh[i + 1] = Math.max(0, Math.min(1, r)) * 255; rgh[i + 2] = 0; rgh[i + 3] = 255;
+    const r = 0.82 + (fbm(x, y, 31, 3, 4) - 0.5) * 0.3 + (h[y * N + x] - 0.5) * 0.12; // dull everywhere: no smooth patches to glint in low sun
+    rgh[i] = 0; rgh[i + 1] = Math.max(0.55, Math.min(1, r)) * 255; rgh[i + 2] = 0; rgh[i + 3] = 255;
     // occlusion in the red channel: low spots in the height field are the darker crevices
     const cav = at(x, y) - (at(x - 3, y) + at(x + 3, y) + at(x, y - 3) + at(x, y + 3)) * 0.25;
     const o = Math.max(0, Math.min(1, 0.92 + cav * 2.4));
@@ -137,7 +137,7 @@ export function weatherMaterial(m, kind, bounds, unit = 1) {
             float crack = smoothstep(.012, 0., abs(wn(q.xy * 6. + q.z * 3.) - .5) - .492) * smoothstep(.2, .7, wf(q.xy * 1.7));
             float chip = smoothstep(.62, .8, wf(q.xy * 7.5 + 9.));
             gain = (.86 + mott * .3) * (.95 + grit * .1) * (1. - crack * .5) * (1. - chip * .1);
-            rough = .8 + grit * .25 + chip * .15; bump = grit * .25 + mott * .25 - crack * .9 - chip * .5;
+            rough = .85 + grit * .12 + chip * .1; bump = mott * .25 - crack * .7 - chip * .4;
           }
           // salt stain and damp rising from the foot of the wall, then rain streaks from above
           float foot = smoothstep(.28, 0., hn);
@@ -154,7 +154,7 @@ export function weatherMaterial(m, kind, bounds, unit = 1) {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           float hh = wthr.z * .12;
-          normal = perturbNormalArb(-vViewPosition, normal, vec2(dFdx(hh), dFdy(hh)) * 90., faceDirection);
+          normal = perturbNormalArb(-vViewPosition, normal, vec2(dFdx(hh), dFdy(hh)) * 22. * clamp(1. - fwidth(hh) * 60., 0., 1.), faceDirection);
         }`);
   };
   m.customProgramCacheKey = () => prevKey + 'weather' + kind + bounds.minY.toFixed(2) + bounds.height.toFixed(2) + unit;
