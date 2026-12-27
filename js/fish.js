@@ -71,11 +71,13 @@ export function makeFish(schools, mobile) {
     const sc = { s, im, fish, speed: (0.12 + Math.random() * 0.06) * (si % 2 ? -1 : 1), a0: Math.random() * 6.283, next: 4 + Math.random() * 8, jump: null };
     meshes.push(sc); group.add(im);
   });
-  const api = { group, onSplash: null, update(t, night) {
+  const api = { group, onSplash: null, focus: null, update(t, night) {
     if (mat.userData.sh) mat.userData.sh.uniforms.uFishTime.value = t;
     mat.emissive.setScalar(0.05 * (1 - night)); mat.color.setScalar(1 - night * 0.5);
     meshes.forEach((sc) => {
       const { s, im, fish } = sc;
+      im.visible = !api.focus || Math.hypot(s.center.x - api.focus.x, s.center.z - api.focus.z) < 300; // only the schools near the gull are drawn and moved
+      if (!im.visible) return;
       const lead = sc.a0 + t * sc.speed, wob = Math.sin(t * 0.31 + s.center.x) * 6;
       fish.forEach((f, i) => {
         const a = lead + f.lag * 0.4 + Math.sin(t * 0.8 + f.w) * 0.015;

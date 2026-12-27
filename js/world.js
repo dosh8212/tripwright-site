@@ -315,9 +315,26 @@ export function createWorld(canvas) {
     return night;
   }
 
+  // Keeps the motion fluid: if frames keep taking too long (a slow phone or a busy laptop), the drawing resolution steps down,
+  // and past the second step the sea's ray-marched refraction is switched off, until the page holds a steady pace
+  const basePR = Math.min(window.devicePixelRatio, mobile ? 1.35 : 2), LEVELS = [1, 0.82, 0.68, 0.56];
+  let qLevel = 0, slowT = 0, sinceChange = 0, frames = 0;
+  function adapt(dt) {
+    frames++; sinceChange += dt;
+    if (frames < 60) return; // ignore start-up
+    slowT = dt > 0.026 ? slowT + dt : Math.max(0, slowT - dt * 0.5);
+    if (slowT > 1.1 && qLevel < LEVELS.length - 1 && sinceChange > 2) {
+      qLevel++; slowT = 0; sinceChange = 0;
+      renderer.setPixelRatio(basePR * LEVELS[qLevel]);
+      ocean.uniforms.rmOn.value = qLevel < 2 ? 1 : 0;
+      resize();
+    }
+  }
+
   /** Draws one frame. film: 0..8, dt: seconds since last frame. */
   function render(film, dt) {
     state.time += dt;
+    adapt(dt);
     const night = applySky(film);
     updateEnv(film, !envRT);
     sky.uniforms.time.value = state.time; wind.time.value = state.time;
@@ -406,6 +423,7 @@ export function createWorld(canvas) {
       o.rotation.set(Math.atan2(side - h, 1.2) * 0.8, o.rotation.y, -Math.atan2(ahead - h, 1.2) * 0.8);
     });
     // Fish, and the ripple simulation: it sits over the island the gull is nearest, and the gull's low pass and the boats stir it
+    fish.focus = bird.position;
     fish.update(state.time, night);
     { let bi = 0, bd = 1e9; ISLANDS.forEach((c, i) => { const d = Math.hypot(c.x - bird.position.x, c.z - bird.position.z); if (d < bd) { bd = d; bi = i; } });
       ripples.recentre(ISLANDS[bi].x, ISLANDS[bi].z, renderer);

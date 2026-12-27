@@ -74,7 +74,7 @@ export function waveHeight(x, z, t, calmAt) {
 export function makeOcean(mobile, ripple) {
   const uniforms = {
     ...(ripple ? ripple.uniforms : { tRipple: { value: null }, rippleCenter: { value: new THREE.Vector2(1e6, 1e6) }, rippleSize: { value: 140 } }),
-    time: { value: 0 }, night: { value: 0 },
+    time: { value: 0 }, night: { value: 0 }, rmOn: { value: 1 },
     top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonDir: { value: new THREE.Vector3(0, 1, 0) }, moonCol: { value: new THREE.Color(0xcfdcff) },
     fogCol: { value: new THREE.Color() }, fogNear: { value: 260 }, fogFar: { value: 1500 },
     tScene: { value: null }, tDepth: { value: null }, tRefl: { value: null }, reflVP: { value: new THREE.Matrix4() }, reflOn: { value: 0 }, res: { value: new THREE.Vector2(1, 1) },
@@ -101,7 +101,7 @@ export function makeOcean(mobile, ripple) {
     fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}${AERIAL_GLSL}
       uniform float night, fogNear, fogFar, camNear, camFar;
       uniform vec3 top, hor, sunCol, sunDir, fogCol, moonDir, moonCol;
-      uniform sampler2D tScene, tDepth, tRefl, tRipple; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res; uniform vec2 rippleCenter; uniform float rippleSize; uniform mat4 projectionMatrix;
+      uniform sampler2D tScene, tDepth, tRefl, tRipple; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res; uniform vec2 rippleCenter; uniform float rippleSize; uniform mat4 projectionMatrix; uniform float rmOn;
       varying vec3 vWorld; varying vec2 vBase; varying float vDist, vHeight;
 
       vec3 skyAt(vec3 d){
@@ -149,7 +149,7 @@ export function makeOcean(mobile, ripple) {
         // The simulated surface: rings from fish splashes, the gull's wake and boats, added as extra slope
         vec2 ru = (vWorld.xz - rippleCenter) / rippleSize + .5;
         if (ru.x > .02 && ru.x < .98 && ru.y > .02 && ru.y < .98) {
-          float te = ${mobile ? '1./128.' : '1./256.'};
+          float te = 1. / 128.;
           float hl = texture2D(tRipple, ru - vec2(te, 0.)).x, hr = texture2D(tRipple, ru + vec2(te, 0.)).x;
           float hd = texture2D(tRipple, ru - vec2(0., te)).x, hu = texture2D(tRipple, ru + vec2(0., te)).x;
           vec2 e = abs(ru - .5) * 2.;
@@ -178,13 +178,13 @@ export function makeOcean(mobile, ripple) {
         // a few coarse steps to find where it goes under the bed, then bisection to land on it, so
         // the bed bends and wobbles with the waves the way it does through real water.
         #if RAYMARCH
-        if (fade > .02) {
+        if (fade > .02 && rmOn > .5) {
           vec3 rd = refract(-V, n, .75);
           vec3 ro = vWorld;
           float span = min(sd - vDist, 14.) / max(-rd.y, .2) + 1.;   // march no further than the bed in view
           float t0 = 0., t1 = span, hit = -1.;
-          for (int i = 0; i < ${mobile ? 6 : 10}; i++) {
-            float tt = span * (float(i) + 1.) / ${mobile ? '6.' : '10.'};
+          for (int i = 0; i < ${mobile ? 4 : 6}; i++) {
+            float tt = span * (float(i) + 1.) / ${mobile ? '4.' : '6.'};
             vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * tt, 1.);
             vec2 puv = c.xy / c.w * .5 + .5;
             if (puv.x < .001 || puv.x > .999 || puv.y < .001 || puv.y > .999) break;
@@ -193,7 +193,7 @@ export function makeOcean(mobile, ripple) {
             t0 = tt;
           }
           if (hit > 0.) {
-            for (int j = 0; j < 4; j++) {
+            for (int j = 0; j < 3; j++) {
               float tm = (t0 + t1) * .5;
               vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * tm, 1.);
               vec2 puv = c.xy / c.w * .5 + .5;

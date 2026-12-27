@@ -6,7 +6,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 
 export function makeRipples(mobile, size = 140) {
-  const N = mobile ? 128 : 256;
+  const N = 128;
   const opts = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, depthBuffer: false };
   let a = new THREE.WebGLRenderTarget(N, N, opts), b = new THREE.WebGLRenderTarget(N, N, opts);
   const quadGeo = new THREE.PlaneGeometry(2, 2);
