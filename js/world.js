@@ -317,17 +317,18 @@ export function createWorld(canvas) {
 
   // Keeps the motion fluid: if frames keep taking too long (a slow phone or a busy laptop), the drawing resolution steps down,
   // and past the second step the sea's ray-marched refraction is switched off, until the page holds a steady pace
-  const basePR = Math.min(window.devicePixelRatio, mobile ? 1.35 : 2), LEVELS = [1, 0.82, 0.68, 0.56];
-  let qLevel = 0, slowT = 0, sinceChange = 0, frames = 0;
+  const basePR = Math.min(window.devicePixelRatio, mobile ? 1.35 : 2), LEVELS = [1, 1, 0.82, 0.68, 0.56];
+  let fxOn = true, qLevel = 0, slowT = 0, sinceChange = 0, frames = 0;
   function adapt(dt) {
     frames++; sinceChange += dt;
     if (frames < 60) return; // ignore start-up
-    slowT = dt > 0.026 ? slowT + dt : Math.max(0, slowT - dt * 0.5);
-    if (slowT > 1.1 && qLevel < LEVELS.length - 1 && sinceChange > 2) {
+    slowT = dt > 0.022 ? slowT + dt : Math.max(0, slowT - dt * 0.5);
+    if (slowT > 0.8 && qLevel < LEVELS.length - 1 && sinceChange > 1.2) {
       qLevel++; slowT = 0; sinceChange = 0;
       renderer.setPixelRatio(basePR * LEVELS[qLevel]);
-      ocean.uniforms.rmOn.value = qLevel < 2 ? 1 : 0;
-      resize();
+      // first the extras go (the sea's ray-marched refraction, the fish, the ripple simulation), then the resolution steps down
+      fxOn = qLevel < 1; ocean.uniforms.rmOn.value = fxOn ? 1 : 0; fish.group.visible = fxOn;
+      if (LEVELS[qLevel] !== LEVELS[qLevel - 1]) resize();
     }
   }
 
@@ -424,12 +425,12 @@ export function createWorld(canvas) {
     });
     // Fish, and the ripple simulation: it sits over the island the gull is nearest, and the gull's low pass and the boats stir it
     fish.focus = bird.position;
-    fish.update(state.time, night);
+    if (fxOn) fish.update(state.time, night);
     { let bi = 0, bd = 1e9; ISLANDS.forEach((c, i) => { const d = Math.hypot(c.x - bird.position.x, c.z - bird.position.z); if (d < bd) { bd = d; bi = i; } });
-      ripples.recentre(ISLANDS[bi].x, ISLANDS[bi].z, renderer);
-      if (bird.position.y < 7 && film < 7.6 && Math.random() < dt * 9) ripples.splash(bird.position.x + (Math.random() - 0.5) * 3, bird.position.z + (Math.random() - 0.5) * 3, 0.12 * (1 - bird.position.y / 7), 1.4);
-      floaters.forEach(({ o }) => { if (Math.random() < dt * 1.5) { o.getWorldPosition(tmpV); ripples.splash(tmpV.x + (Math.random() - 0.5) * 1.5, tmpV.z + (Math.random() - 0.5) * 1.5, 0.15, 1.2); } });
-      ripples.step(renderer, dt); }
+      if (fxOn) ripples.recentre(ISLANDS[bi].x, ISLANDS[bi].z, renderer); else ripples.recentre(1e7, 1e7, renderer);
+      if (fxOn && bird.position.y < 7 && film < 7.6 && Math.random() < dt * 9) ripples.splash(bird.position.x + (Math.random() - 0.5) * 3, bird.position.z + (Math.random() - 0.5) * 3, 0.12 * (1 - bird.position.y / 7), 1.4);
+      if (fxOn) floaters.forEach(({ o }) => { if (Math.random() < dt * 1.5) { o.getWorldPosition(tmpV); ripples.splash(tmpV.x + (Math.random() - 0.5) * 1.5, tmpV.z + (Math.random() - 0.5) * 1.5, 0.15, 1.2); } });
+      if (fxOn) ripples.step(renderer, dt); }
     clouds.group.children.forEach((c, i) => { c.material.opacity = c.userData.base * (i < 70 ? THREE.MathUtils.clamp(1.4 - film * 1.2, 0, 1) : 1); });
     const bufH = renderer.getDrawingBufferSize(tmpSize).y;
     const du = dust.uniforms;
