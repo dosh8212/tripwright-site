@@ -406,7 +406,7 @@ export function createWorld(canvas) {
     // Then the camera settles on Home Port with its boat and dock, the gull long gone
     want.lerp(finCam, fin); lookAt.lerp(finLook, fin);
     if (away > 0) lookAt.lerp(pos.clone().lerp(finLook, 0.35), 0.8 * S(away, 0.35, 0.9)); // tip the view up after it as it climbs
-    const k = 1 - Math.pow(0.03, dt); // a gentle follow: the camera trails the gull and eases through each turn
+    const k = 1 - Math.pow(0.008, dt); // a gentle follow: the camera trails the gull and eases through each turn
     state.camPos.lerp(want, k);
     state.look.lerp(lookAt, k);
     camera.position.copy(state.camPos);
@@ -476,7 +476,7 @@ export function createWorld(canvas) {
     const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sp.x), Math.abs(sp.y)), 0.9, 1.6);
     const vis = THREE.MathUtils.smoothstep(inFront, 0.1, 0.5) * onScreen * THREE.MathUtils.smoothstep(sd.y, -0.03, 0.06) * (1 - night);
     post.setSun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, vis, night, golden);
-    post.setMotion(under.depthTexture, camera, 0.4 + near * 0.2); // a light touch of blur as the camera sweeps past an island
+    post.setMotion(under.depthTexture, camera, 0.12 + near * 0.08); // barely-there of blur as the camera sweeps past an island
     post.finish(dt);
   }
 

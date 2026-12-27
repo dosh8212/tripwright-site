@@ -221,7 +221,7 @@ export function createPost(renderer, mobile) {
       u.proj.value.copy(camera.projectionMatrix); u.invProj.value.copy(camera.projectionMatrixInverse); u.camPos.value.copy(camera.position);
       u.near.value = camera.near; u.far.value = camera.far;
       u.blur.value = amount * 0.5; // a half-open shutter
-      u.maxBlur.value = mobile ? 0.022 : 0.032;
+      u.maxBlur.value = mobile ? 0.01 : 0.016;
       prevVP.copy(vp); havePrev = true;
     },
     /** Runs the chain from the drawn scene to the screen. */

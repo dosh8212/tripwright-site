@@ -257,7 +257,7 @@ function frameFor(world, film, k) {
   world.setFrame(frame.x, frame.y);
 }
 
-const FLY_SPEED = 0.5; // film units (islands) per second, at most
+const FLY_SPEED = 0.78; // film units (islands) per second, at most
 
 async function startFilm() {
   root.classList.add('film');
@@ -283,8 +283,8 @@ async function startFilm() {
     const want = targetFilm();
     // Smooth, unhurried catch-up like a camera on rails: eases in and out, and never flies faster than
     // about one island a second on a single step, so a notch-to-notch jump plays as the gull's whole flight
-    const step = (want - film) * (1 - Math.exp(-dt * 1.9));
-    const cap = Math.max(FLY_SPEED, Math.abs(want - film) * 0.6) * dt; // long jumps (the island rail) go quicker
+    const step = (want - film) * (1 - Math.exp(-dt * 2.7));
+    const cap = Math.max(FLY_SPEED, Math.abs(want - film) * 0.85) * dt; // long jumps (the island rail) go quicker
     film += Math.max(-cap, Math.min(cap, step));
     if (Math.abs(want - film) < 0.0005) film = want;
     frameFor(world, film, first ? 1 : 1 - Math.exp(-dt * 4));
