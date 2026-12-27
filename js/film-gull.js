@@ -7,7 +7,7 @@ import * as THREE from '../vendor/three.module.min.js';
 
 const FPS = 24;
 /* Where the turn and the landing sit in the scrubbed take (frame numbers) */
-const TURN = [0, 48]; // the scrubbed take: the turn at the start (it used to hold a landing, now unused)
+const TURN = [0, 71]; // the scrubbed take: the gull flying at the camera, then banking away into the turn (72 frames)
 
 /** Starts loading a clip into a video element. */
 function loadVideo(v, src, loop) {
