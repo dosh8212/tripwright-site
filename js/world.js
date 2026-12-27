@@ -243,7 +243,9 @@ export function createWorld(canvas) {
   // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
   // ?gull=generated (or #generated-gull) flies the gull built in code (js/bird.js) instead of the filmed one
   const filmGull = generatedGull ? { group: new THREE.Group(), ready: false, failed: true, allLoaded: true, update() {} } : createFilmGull(); scene.add(filmGull.group);
-  const dressed = dressIslands(islands).catch(() => false); // scanned palms, rocks and buildings, loaded nearest-first
+  const lowPlants = []; // ferns and bushes: too small to show in the sea's mirror image, so that pass skips them
+  const dressed = dressIslands(islands).catch(() => false);
+  dressed.then(() => islands.forEach((g) => g.traverse((o) => { if (o.isInstancedMesh && o.count >= 24) lowPlants.push(o); }))); // scanned palms, rocks and buildings, loaded nearest-first
   const floaters = [], tmpV = new THREE.Vector3(), tmpSize = new THREE.Vector2();
   islands.forEach((g) => g.traverse((o) => { if (o.userData.role === 'boat') floaters.push({ o, base: -0.1 }); }));
   // Final shot: Home Port seen from the sea side of its boat, dock and houses behind
@@ -318,7 +320,7 @@ export function createWorld(canvas) {
   // Keeps the motion fluid: if frames keep taking too long (a slow phone or a busy laptop), the drawing resolution steps down,
   // and past the second step the sea's ray-marched refraction is switched off, until the page holds a steady pace
   const basePR = Math.min(window.devicePixelRatio, mobile ? 1.35 : 2), LEVELS = [1, 1, 0.82, 0.68, 0.56];
-  let fxOn = true, qLevel = 0, slowT = 0, sinceChange = 0, frames = 0;
+  let shadowTick = 0, fxOn = true, qLevel = 0, slowT = 0, sinceChange = 0, frames = 0;
   function adapt(dt) {
     frames++; sinceChange += dt;
     if (frames < 60) return; // ignore start-up
@@ -451,10 +453,13 @@ export function createWorld(canvas) {
     reflCam.updateMatrixWorld();
     reflVP.multiplyMatrices(reflCam.projectionMatrix, reflCam.matrixWorldInverse);
     ocean.uniforms.reflVP.value.copy(reflVP);
-    renderer.shadowMap.needsUpdate = true;
+    // the shadow map is redrawn every second frame (every third on phones): the sun barely moves between them
+    renderer.shadowMap.needsUpdate = (++shadowTick % (mobile ? 3 : 2)) === 0 || shadowTick < 4;
+    lowPlants.forEach((o) => { o.visible = false; });
     renderer.clippingPlanes = [reflPlane];
     renderer.setRenderTarget(refl);
     renderer.render(scene, reflCam);
+    lowPlants.forEach((o) => { o.visible = true; });
     renderer.clippingPlanes = []; stars.visible = true;
     // Pass 1: everything except sea, sky and clouds into a texture; pass 2: the full scene
     ocean.mesh.visible = false; sky.mesh.visible = false; clouds.group.visible = false; stars.visible = false; filmGull.group.visible = false;

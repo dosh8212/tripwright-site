@@ -48,7 +48,8 @@ function instances(model, matrices) {
   model.parts.forEach((p) => {
     const im = new THREE.InstancedMesh(p.geometry, p.material, matrices.length);
     matrices.forEach((m, i) => im.setMatrixAt(i, tmp.multiplyMatrices(m, p.matrix)));
-    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    im.castShadow = true; im.receiveShadow = true;
+    im.computeBoundingSphere(); im.frustumCulled = true; // one island's worth of plants is skipped whenever it is out of view
     if (p.depth) im.customDepthMaterial = p.depth; // leaf cut-outs cast cut-out shadows
     group.add(im);
   });
@@ -109,6 +110,8 @@ function loadAll(loader, names, models) {
 }
 
 /** Loads the models and dresses every island: plants and rocks as soon as they arrive, buildings after. */
+const PHONE = Math.min(window.innerWidth, window.innerHeight) < 700; // phones draw fewer plants
+
 export async function dressIslands(islands) {
   const loader = new GLTFLoader();
   const models = {};
@@ -161,12 +164,12 @@ export async function dressIslands(islands) {
     // Palms (each model is a small group of date palms with plants at their feet)
     const palmH = models.palm.size.y;
     // Half the palms are the scanned grove, half are grown fractal palms in three shapes
-    const palmSpots = scatter(cfg.palms, (y, f) => y > 1.3 && y < 7 && f > 0.8, 60, 22);
+    const palmSpots = scatter(Math.round(cfg.palms * (PHONE ? 0.7 : 1)), (y, f) => y > 1.3 && y < 7 && f > 0.8, 60, 22);
     g.add(instances(models.palm, palmSpots.filter((_, i) => i % 2 === 0).map(([x, y, z]) => M(x, y - 0.3, z, (11 + rand() * 5) / palmH))));
     fPalms.forEach((fp, v) => g.add(instances(fp, palmSpots.filter((_, i) => i % 2 === 1 && ((i >> 1) % 3) === v).map(([x, y, z]) => M(x, y - 0.25, z, 10 + rand() * 5)))));
     // Ferns carpeting the ground
     // (a quarter of them are fractal bushes)
-    const fernSpots = scatter(cfg.ferns, (y, f) => y > 1.1 && f > 0.5, 60, 12);
+    const fernSpots = scatter(Math.round(cfg.ferns * (PHONE ? 0.55 : 1)), (y, f) => y > 1.1 && f > 0.5, 60, 12);
     if (models.fern) g.add(instances(models.fern, fernSpots.filter((_, i) => i % 4 !== 0).map(([x, y, z]) => M(x, y - 0.15, z, 3.5 + rand() * 3.5))));
     fBushes.forEach((fb, v) => g.add(instances(fb, fernSpots.filter((_, i) => i % 4 === 0 && ((i >> 2) % 3) === v).map(([x, y, z]) => M(x, y - 0.1, z, 2.6 + rand() * 2)))));
     // Coastal rock shelves along the shore
