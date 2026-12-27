@@ -237,8 +237,8 @@ export function createWorld(canvas) {
   // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
   // ?gull=generated (or #generated-gull) flies the gull built in code (js/bird.js) instead of the filmed one
   const generatedGull = /[?&]gull=generated/.test(location.search) || location.hash === '#generated-gull';
-  const filmGull = generatedGull ? { group: new THREE.Group(), ready: false, failed: true, update() {} } : createFilmGull(); scene.add(filmGull.group);
-  dressIslands(islands); // scanned palms, rocks and buildings, loaded nearest-first
+  const filmGull = generatedGull ? { group: new THREE.Group(), ready: false, failed: true, allLoaded: true, update() {} } : createFilmGull(); scene.add(filmGull.group);
+  const dressed = dressIslands(islands).catch(() => false); // scanned palms, rocks and buildings, loaded nearest-first
   const floaters = [], tmpV = new THREE.Vector3(), tmpSize = new THREE.Vector2();
   islands.forEach((g) => g.traverse((o) => { if (o.userData.role === 'boat') floaters.push({ o, base: -0.1 }); }));
   // Final shot: Home Port seen from the sea side of its boat, dock and houses behind
@@ -383,7 +383,7 @@ export function createWorld(canvas) {
     // Then the camera settles on Home Port with its boat and dock, the gull long gone
     want.lerp(finCam, fin); lookAt.lerp(finLook, fin);
     if (away > 0) lookAt.lerp(pos.clone().lerp(finLook, 0.35), 0.8 * S(away, 0.35, 0.9)); // tip the view up after it as it climbs
-    const k = 1 - Math.pow(0.0015, dt);
+    const k = 1 - Math.pow(0.03, dt); // a gentle follow: the camera trails the gull and eases through each turn
     state.camPos.lerp(want, k);
     state.look.lerp(lookAt, k);
     camera.position.copy(state.camPos);
@@ -445,7 +445,7 @@ export function createWorld(canvas) {
     const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sp.x), Math.abs(sp.y)), 0.9, 1.6);
     const vis = THREE.MathUtils.smoothstep(inFront, 0.1, 0.5) * onScreen * THREE.MathUtils.smoothstep(sd.y, -0.03, 0.06) * (1 - night);
     post.setSun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, vis, night, golden);
-    post.setMotion(under.depthTexture, camera, 1 + near * 0.8); // motion blur is strongest as the camera sweeps past an island
+    post.setMotion(under.depthTexture, camera, 0.4 + near * 0.2); // a light touch of blur as the camera sweeps past an island
     post.finish(dt);
   }
 
@@ -482,5 +482,8 @@ export function createWorld(canvas) {
   resize();
   // Shaders compile in parallel in the background (where the browser allows) so the first frame doesn't freeze the page
   const ready = (renderer.compileAsync ? renderer.compileAsync(scene, camera).catch(() => {}) : Promise.resolve()).then(() => new Promise((r) => setTimeout(r, 0)));
-  return { render, resize, setFrame, ready };
+  // Everything the tour needs: the models on every island and the gull's clips (or their failure), capped so a slow network never blocks the page for long
+  const gullLoaded = new Promise((r) => { const t = setInterval(() => { if (filmGull.allLoaded) { clearInterval(t); r(); } }, 120); });
+  const loaded = Promise.race([Promise.all([dressed, gullLoaded]), new Promise((r) => setTimeout(r, 20000))]);
+  return { render, resize, setFrame, ready, loaded };
 }

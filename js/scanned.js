@@ -17,7 +17,7 @@ const DRESS = [
   { palms: 18, ferns: 160, rocks: 8, flat: 0.7 },    // Twin Isles
   { palms: 8, ferns: 180, rocks: 8, flat: 0.6 },     // Harbor Isle
   { palms: 0, ferns: 30, rocks: 22, islet: true, flat: 1 }, // Lighthouse Rock
-  { palms: 20, ferns: 220, rocks: 8, flat: 0.55 },   // Home Port
+  { palms: 8, ferns: 110, rocks: 8, flat: 0.55 },    // Home Port
 ];
 
 function rng(seed) { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); }

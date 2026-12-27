@@ -257,22 +257,24 @@ function frameFor(world, film, k) {
   world.setFrame(frame.x, frame.y);
 }
 
-const FLY_SPEED = 0.85; // film units (islands) per second, at most
+const FLY_SPEED = 0.5; // film units (islands) per second, at most
 
 async function startFilm() {
   root.classList.add('film');
   splitHeadings();
   makeEnroute();
+  root.classList.add('loading'); // holds the page still, with a small note, until the scene is fully in
   let world;
   try {
     const mod = await import('./world.js');
     world = mod.createWorld(canvas);
   } catch (e) {
-    root.classList.remove('film');
+    root.classList.remove('film', 'loading');
     return;
   }
   window.addEventListener('resize', () => { world.resize(); });
   if (world.ready) await world.ready; // shaders compiled off the main thread before the first frame
+  if (world.loaded) await world.loaded; // models and the gull's clips are in, so the tour never stutters as things pop in
   addNotches();
   const sound = await setupSound();
   let film = targetFilm(), last = performance.now(), first = true;
@@ -281,15 +283,15 @@ async function startFilm() {
     const want = targetFilm();
     // Smooth, unhurried catch-up like a camera on rails: eases in and out, and never flies faster than
     // about one island a second on a single step, so a notch-to-notch jump plays as the gull's whole flight
-    const step = (want - film) * (1 - Math.exp(-dt * 3.2));
-    const cap = Math.max(FLY_SPEED, Math.abs(want - film) * 0.9) * dt; // long jumps (the island rail) go quicker
+    const step = (want - film) * (1 - Math.exp(-dt * 1.9));
+    const cap = Math.max(FLY_SPEED, Math.abs(want - film) * 0.6) * dt; // long jumps (the island rail) go quicker
     film += Math.max(-cap, Math.min(cap, step));
     if (Math.abs(want - film) < 0.0005) film = want;
     frameFor(world, film, first ? 1 : 1 - Math.exp(-dt * 4));
     world.render(film, dt);
     sound.update(film);
     updatePanels(film, want);
-    if (first) { first = false; root.classList.add('ready'); }
+    if (first) { first = false; root.classList.add('ready'); root.classList.remove('loading'); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

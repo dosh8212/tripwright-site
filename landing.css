@@ -396,3 +396,13 @@ html.notched { scroll-snap-type: y mandatory; scroll-padding-top: 0; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* While the scene loads, the page stays put and a small note says so; scrolling starts once everything is in */
+.film.loading, .film.loading body { overflow: hidden; }
+.film.loading::after {
+  content: "Preparing the islands…"; position: fixed; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  z-index: 50; padding: 9px 18px; border-radius: 999px; font: 600 13px/1 system-ui, sans-serif; letter-spacing: .02em;
+  color: #fff; background: rgba(20, 40, 56, .55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  animation: prep 1.6s ease-in-out infinite;
+}
+@keyframes prep { 50% { opacity: .55; } }

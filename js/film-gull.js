@@ -73,6 +73,7 @@ export function createFilmGull() {
     c.start = () => { if (!c.started) { c.started = true; loadVideo(video, `clips/gull-${name}.mp4`, name === 'rear'); } }; // only the flying-away clip loops: the opening clip plays once (flapping, easing into a glide) and holds
     return c;
   });
+  const generatedLoaded = false;
   const [front, rear, scrub] = clips;
   front.start();
   front.video.addEventListener('loadeddata', () => { rear.start(); scrub.start(); }, { once: true });
@@ -111,6 +112,8 @@ export function createFilmGull() {
     /** True once the clips are loading fine (until then the 3D bird stays in view). */
     get ready() { return front.ok && !front.failed; },
     get failed() { return front.failed; },
+    /** True once every clip has loaded (or given up), so the tour never starts on a half-loaded gull. */
+    get allLoaded() { return generatedLoaded || clips.every((c) => c.ok || c.failed); },
     /**
      * Places and plays the gull. pos: where the bird is; perchTop: the top of the landing post;
      * film: the scroll position; roll: banking; tintColor: light on the bird; hazeColor: the air around it.
