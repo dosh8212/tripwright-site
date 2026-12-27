@@ -206,14 +206,15 @@ function erode(H, n, cell, seed, drops) {
 
 /** Builds the terrain mesh for a height function covering a square of half-size `extent`. */
 export function terrain(h, extent, opts = {}) {
-  const seg = opts.seg || 160, seed = opts.seed || 1;
+  const phone = Math.min(window.innerWidth, window.innerHeight) < 700;
+  const seg = opts.seg || (phone ? 120 : 160), seed = opts.seed || 1;
   const geo = new THREE.PlaneGeometry(extent * 2, extent * 2, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position;
   // Heights on the grid, eroded by rain before the shape is finished (PlaneGeometry rows run along z)
   const gn = seg + 1, grid = new Float32Array(gn * gn);
   for (let i = 0; i < p.count; i++) grid[i] = h(p.getX(i), p.getZ(i));
-  erode(grid, gn, (extent * 2) / seg, seed, opts.drops ?? 26000);
+  erode(grid, gn, (extent * 2) / seg, seed, opts.drops ?? (phone ? 9000 : 22000));
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), z = p.getZ(i);
     // Beyond the island the seabed falls away smoothly into deep water before the mesh ends

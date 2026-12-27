@@ -252,7 +252,7 @@ function frameFor(world, film, k) {
   const wide = window.innerWidth >= 900;
   const hero = Math.max(0, 1 - film * 1.6);
   const tx = wide ? 0.17 + 0.06 * hero : 0;
-  const ty = wide ? 0 : 0.06 * hero - 0.17 * (1 - hero);
+  const ty = wide ? 0 : 0.06 * hero - 0.15 * (1 - hero);
   frame.x += (tx - frame.x) * k; frame.y += (ty - frame.y) * k;
   world.setFrame(frame.x, frame.y);
 }
@@ -272,6 +272,7 @@ async function startFilm() {
     return;
   }
   window.addEventListener('resize', () => { world.resize(); });
+  if (world.ready) await world.ready; // shaders compiled off the main thread before the first frame
   addNotches();
   const sound = await setupSound();
   let film = targetFilm(), last = performance.now(), first = true;

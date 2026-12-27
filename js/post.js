@@ -152,7 +152,7 @@ export function createPost(renderer, mobile) {
       // sideways from the brightest points, and a few soft ghosts of the sun mirrored through the lens
       vec3 wide = texture2D(tWide, vUv).rgb;
       c += wide * vec3(.34, .09, .035) * .5;
-      c += texture2D(tStreak, vUv).rgb * vec3(.55, .75, 1.) * (.42 + night * .5);
+      c += texture2D(tStreak, vUv).rgb * vec3(.55, .75, 1.) * (.3 + night * .5);
       if (flare > .001) {
         vec2 gv = (.5 - vUv);
         vec3 gh = vec3(0.);
@@ -161,7 +161,7 @@ export function createPost(renderer, mobile) {
           float win = 1. - smoothstep(.0, .5, length(gp - .5));
           gh += texture2D(tWide, gp).rgb * win * vec3(.5 + float(i) * .15, .8, 1.2 - float(i) * .12);
         }
-        c += gh * flare * .55;
+        c += gh * flare * .35;
       }
       c = twAces(c);
       c = mix(c, c * c * (3. - 2. * c), .3); // a gentle S-curve: deeper shadows, brighter highlights

@@ -3,7 +3,7 @@
 // (dark in the cracks). They are given to the scanned models that ship without their own.
 import * as THREE from '../vendor/three.module.min.js';
 
-const N = 256;
+const N = 128; // small tiles, repeated: plenty of detail, and quick to make on a phone
 
 function hash(x, y, s) { let h = (x * 374761393 + y * 668265263 + s * 1274126177) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
 

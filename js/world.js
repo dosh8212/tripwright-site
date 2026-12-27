@@ -50,7 +50,8 @@ function cloudTexture() {
 }
 
 /** Sky dome: gradient from horizon to zenith, sun disc and glow. */
-function makeSky() {
+function makeSky(mobile) {
+  const CS = mobile ? 6 : 10; // cloud march steps
   const uniforms = {
     top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() },
     sunDir: { value: new THREE.Vector3(0, 0.3, -1).normalize() }, night: { value: 0 }, time: { value: 0 }, moonDir: { value: new THREE.Vector3(-200, 300, -400).normalize() },
@@ -74,13 +75,13 @@ function makeSky() {
         // Volumetric clouds: march through a slab of cloud, lighting each step by how much cloud lies between it
         // and the sun (so edges toward the sun glow and bellies darken), with silver-lining forward scattering
         if (vDir.y > .012) {
-          float t0 = 1400. / vDir.y, t1 = 2300. / vDir.y, dt = (t1 - t0) / 10., T = 1.;
+          float t0 = 1400. / vDir.y, t1 = 2300. / vDir.y, dt = (t1 - t0) / ${CS}.0, T = 1.;
           float jit = hash12(gl_FragCoord.xy), g = .6, cs = dot(vDir, sunDir);
           float hg = (1. - g * g) / pow(1. + g * g - 2. * g * cs, 1.5) * .0796;
           float phase = mix(.08, hg, .55);
           vec3 sunC = sunCol * (1. - night * .92), cl = vec3(0.);
-          for (int i = 0; i < 10; i++) {
-            float f = (float(i) + .5) / 10.;
+          for (int i = 0; i < ${CS}; i++) {
+            float f = (float(i) + .5) / ${CS}.0;
             vec3 p = vDir * (t0 + (float(i) + jit) * dt) + vec3(time * 9., 0., time * 3.);
             float prof = smoothstep(0., .22, f) * smoothstep(1., .5, f);
             float den = smoothstep(.52, .86, fbm3(p.xz * .0011 + p.y * .0006) * .8 + fbm3(p.xz * .0042) * .3) * prof;
@@ -159,7 +160,7 @@ function makeRoute() {
 export function createWorld(canvas) {
   const mobile = Math.min(window.innerWidth, window.innerHeight) < 700;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.35 : 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
@@ -181,7 +182,7 @@ export function createWorld(canvas) {
   scene.fog = new THREE.Fog(0xffffff, 260, 1500);
   const camera = new THREE.PerspectiveCamera(55, 1, 1, 6000);
 
-  const sky = makeSky(); scene.add(sky.mesh);
+  const sky = makeSky(mobile); scene.add(sky.mesh);
   const ocean = makeOcean(mobile); scene.add(ocean.mesh);
   ocean.uniforms.calmAt.value.forEach((v, i) => v.set(ISLANDS[i].x, ISLANDS[i].z)); // sheltered water round each island
   const stars = makeStars(); scene.add(stars);
@@ -191,10 +192,10 @@ export function createWorld(canvas) {
   // HDRI sky lighting: the procedural sky (with its sun, haze and clouds) is baked into a prefiltered environment
   // map that lights every surface and gives the shiny ones something to reflect. Rebuilt as the sky changes.
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envSky = makeSky(), envScene = new THREE.Scene(); envScene.add(envSky.mesh);
+  const envSky = makeSky(true), envScene = new THREE.Scene(); envScene.add(envSky.mesh);
   let envRT = null, envFilm = -9, envAge = 99;
   function updateEnv(film, force) {
-    if (!force && (Math.abs(film - envFilm) < 0.06 || ++envAge < 8)) return;
+    if (!force && (Math.abs(film - envFilm) < (mobile ? 0.12 : 0.06) || ++envAge < (mobile ? 20 : 8))) return;
     envFilm = film; envAge = 0;
     ['top', 'hor', 'sunCol', 'sunDir'].forEach((k) => envSky.uniforms[k].value.copy(sky.uniforms[k].value));
     envSky.uniforms.night.value = sky.uniforms.night.value;
@@ -243,7 +244,10 @@ export function createWorld(canvas) {
   // Final shot: Home Port seen from the sea side of its boat, dock and houses behind
   const boatW = islands[6].localToWorld(new THREE.Vector3(-7, 0.6, 33));
   const finOut = new THREE.Vector3().subVectors(boatW, ISLANDS[6]).setY(0).normalize();
-  const finCam = boatW.clone().addScaledVector(finOut, 22).addScaledVector(new THREE.Vector3(-finOut.z, 0, finOut.x), 7).add(new THREE.Vector3(0, 5, 0));
+  const finSide = new THREE.Vector3(-finOut.z, 0, finOut.x), finCam = new THREE.Vector3();
+  let pull = 1; // how far the camera backs off on a tall screen, so the same width of sea and island fits as on a wide one
+  const setFinCam = () => finCam.copy(boatW).addScaledVector(finOut, 22 * pull).addScaledVector(finSide, 7 * pull).add(new THREE.Vector3(0, 5 + 2 * (pull - 1), 0));
+  setFinCam();
   const finLook = boatW.clone().lerp(ISLANDS[6], 0.4).setY(3.5);
   const perchTop = perch.clone().add(new THREE.Vector3(0, -1.15, 0));
   const gullTint = new THREE.Color();
@@ -358,11 +362,11 @@ export function createWorld(canvas) {
     const near = film >= 7 ? THREE.MathUtils.smoothstep(film - 7, 0, 0.3)
       : film >= 1 ? Math.sin(Math.PI * Math.min(local / 0.55, 1)) : 0;
     const island = film >= 1 ? ISLANDS[Math.min(Math.floor(film), 7) - 1] : null;
-    const back = film < 1 ? 26 : 22, up = film < 1 ? 7 : 3.5;
+    const back = (film < 1 ? 26 : 22) * pull, up = (film < 1 ? 7 : 3.5) * (1 + (pull - 1) * 0.6);
     const want = base.clone().addScaledVector(tan, -back).add(new THREE.Vector3(0, up, 0));
     if (island) {
       const out = new THREE.Vector3().subVectors(base, island).setY(0).normalize();
-      want.addScaledVector(out, 18 * near).add(new THREE.Vector3(0, 1.5 * near, 0));
+      want.addScaledVector(out, 18 * near * pull).add(new THREE.Vector3(0, 1.5 * near * pull, 0));
     }
     const lookAt = pos.clone().addScaledVector(tan, 10);
     if (film < 1) lookAt.y += 8 * (1 - film);
@@ -371,7 +375,7 @@ export function createWorld(canvas) {
     if (facing > 0) {
       const flat = tan.clone().setY(0).normalize();
       const dir = flat.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI * (1 - facing) + 0.45 * facing);
-      const orbit = pos.clone().addScaledVector(dir, THREE.MathUtils.lerp(26, 13, facing)).add(new THREE.Vector3(0, THREE.MathUtils.lerp(7, 3.2, facing), 0));
+      const orbit = pos.clone().addScaledVector(dir, THREE.MathUtils.lerp(26, 13, facing) * pull).add(new THREE.Vector3(0, THREE.MathUtils.lerp(7, 3.2, facing) * pull, 0));
       want.lerp(orbit, Math.min(1, facing * 1.6));
       lookAt.lerp(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), facing);
     }
@@ -468,9 +472,15 @@ export function createWorld(canvas) {
     ocean.uniforms.tRefl.value = refl.texture; ocean.uniforms.reflOn.value = 1;
     ocean.uniforms.tScene.value = under.texture; ocean.uniforms.tDepth.value = under.depthTexture;
     camera.aspect = w / h;
-    camera.fov = w < h ? 68 : 55;
+    // Tall screen (a phone held upright): a wider lens and the camera backed off, so the islands fill the width
+    // the way they do on a wide screen instead of being cropped to a strip
+    camera.fov = w < h ? 88 : 55;
+    pull = w < h ? THREE.MathUtils.clamp(1 + (h / w - 1) * 0.55, 1, 1.7) : 1;
+    setFinCam();
     applyFrame();
   }
   resize();
-  return { render, resize, setFrame };
+  // Shaders compile in parallel in the background (where the browser allows) so the first frame doesn't freeze the page
+  const ready = (renderer.compileAsync ? renderer.compileAsync(scene, camera).catch(() => {}) : Promise.resolve()).then(() => new Promise((r) => setTimeout(r, 0)));
+  return { render, resize, setFrame, ready };
 }
