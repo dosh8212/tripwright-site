@@ -93,8 +93,8 @@ function loadAll(loader, names, models) {
         if (o.geometry.attributes.uv && !o.geometry.attributes.uv1) o.geometry.setAttribute('uv1', o.geometry.attributes.uv); // occlusion map reads uv1
         (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => {
           enrichMaterial(mm, leafy
-            ? { sss: mm.alphaTest > 0 ? 0x9ad23c : 0x3f5a1a, normal: 0.35, ao: 0.6, repeat: 2 }
-            : { normal: k === 'rock' ? 0.9 : 0.5, repeat: k === 'rock' ? 4 : 3, rough: k === 'boat' ? 0.8 : 1 });
+            ? { sss: mm.alphaTest > 0 ? 0x9ad23c : 0x3f5a1a, normal: 0.35, ao: 0.6, repeat: 2, rim: 0.25 }
+            : { normal: k === 'rock' ? 0.9 : 0.5, repeat: k === 'rock' ? 4 : 3, rough: k === 'boat' ? 0.8 : 1, rim: k === 'rock' ? 0.1 : 0.4 });
           // Procedural wood grain, plaster and weathering over the buildings, the port and the lighthouse
           const kind = { house: 'plaster', lighthouse: 'plaster', hut: 'wood', bridge: 'wood', boat: 'wood' }[k];
           if (kind) weatherMaterial(mm, kind, { minY: box.min.y, height: box.max.y - box.min.y }, 5 / Math.max(box.max.y - box.min.y, 1));

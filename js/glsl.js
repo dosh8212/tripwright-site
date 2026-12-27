@@ -13,4 +13,8 @@ float caustic(vec2 p, float t){
   float b = 1. - abs(vnoise(p * .8 - vec2(t * .25, -t * .3) + 7.3) * 2. - 1.);
   return pow(a, 7.) + pow(b, 7.);
 }
+// The same pattern split a little by colour, as light bends slightly differently for red, green and blue (dispersion): fine coloured fringes on every line
+vec3 causticRGB(vec2 p, float t){
+  return vec3(caustic(p, t), caustic(p * 1.014 + .3, t), caustic(p * 1.03 + .6, t)) * vec3(1., 1.05, 1.1);
+}
 `;

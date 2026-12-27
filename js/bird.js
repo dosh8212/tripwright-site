@@ -4,7 +4,7 @@
 // primaries that separate into "fingers" with white mirrors, and a paler underside. The face has a
 // pale yellow eye with a red orbital ring and a hooked yellow bill with the red gonys spot.
 // Faces +z so Object3D.lookAt() points it along the flight path.
-import { enrichMaterial } from './surface.js';
+import { enrichMaterial, alphaCut } from './surface.js';
 import * as THREE from '../vendor/three.module.min.js';
 
 const SPAN = 5.2;          // one wing, shoulder to tip
@@ -271,9 +271,79 @@ function barbTexture() {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
 
+/** An alpha-card feather: a rounded vane with a fine fringe and notches along its edge, and barb lines, cut out by its alpha. */
+function cardTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+  const x = c.getContext('2d'); let sd = 5; const r = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+  x.clearRect(0, 0, 64, 128);
+  const w = (v) => Math.pow(Math.sin(Math.PI * Math.pow(v, 0.7)), 0.8) * 28 + 2;
+  x.beginPath();
+  for (let i = 0; i <= 40; i++) { const v = i / 40, jag = (i % 2 ? 1 : 0.84) * (0.9 + r() * 0.14); x.lineTo(32 - w(v) * jag, 128 - v * 124); }
+  for (let i = 40; i >= 0; i--) { const v = i / 40, jag = (i % 2 ? 0.84 : 1) * (0.9 + r() * 0.14); x.lineTo(32 + w(v) * jag, 128 - v * 124); }
+  x.closePath(); x.fillStyle = '#f2f2f2'; x.fill();
+  x.save(); x.clip();
+  for (let i = 0; i < 150; i++) { const v = r() * 128, side = r() < 0.5 ? -1 : 1; x.strokeStyle = `rgba(${r() < 0.5 ? '110,110,110' : '255,255,255'},${0.1 + r() * 0.22})`; x.lineWidth = 0.7; x.beginPath(); x.moveTo(32, v + 6); x.lineTo(32 + side * (6 + r() * 26), v - 14 - r() * 8); x.stroke(); }
+  x.strokeStyle = 'rgba(255,255,255,.95)'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(32, 128); x.lineTo(32, 6); x.stroke();
+  const g = x.createLinearGradient(0, 0, 0, 128); g.addColorStop(0, 'rgba(0,0,0,.18)'); g.addColorStop(0.45, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 128); // the exposed tip is a touch darker
+  x.restore();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
+/** Layers of small overlapping feather cards over the upper wing (lesser, median and greater coverts), re-posed with the wing. */
+function makeCoverts(mat) {
+  const rows = [0.62, 0.46, 0.32, 0.2, 0.1], cols = [];
+  for (let c = 2; c <= COLS - 3; c += (COLS > 60 ? 2 : 3)) cols.push(c);
+  const list = [];
+  rows.forEach((v, ri) => cols.forEach((c, ci) => list.push({ r: Math.round(v * ROWS), c: c + (ri % 2), v, s: c / COLS, jit: ((ri * 7 + ci * 13) % 10) / 10 })));
+  const im = new THREE.InstancedMesh(featherBlade(), mat, list.length);
+  im.frustumCulled = false; im.castShadow = false;
+  const col = new THREE.Color();
+  list.forEach((f, i) => im.setColorAt(i, col.setHex(f.s > 0.78 ? 0x23262b : f.v < 0.14 ? 0xeef1f4 : 0xaab6c1).multiplyScalar(0.9 + f.jit * 0.18)));
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), f0 = new THREE.Vector3(), sdir = new THREE.Vector3(), n = new THREE.Vector3(), z = new THREE.Vector3(), xv = new THREE.Vector3(), m = new THREE.Matrix4();
+  const at = (pos, r, c, out) => out.fromBufferAttribute(pos, r * (COLS + 1) + c);
+  im.userData.place = (pos) => {
+    list.forEach((f, i) => {
+      const r1 = Math.min(ROWS, f.r + 1);
+      at(pos, f.r, f.c, a); at(pos, r1, f.c, b); f0.subVectors(b, a).normalize();
+      at(pos, f.r, Math.min(COLS, f.c + 1), xv); at(pos, f.r, Math.max(0, f.c - 1), sdir); sdir.subVectors(xv, sdir).normalize();
+      n.crossVectors(sdir, f0).normalize(); if (n.y < 0) n.negate();
+      z.copy(f0).addScaledVector(n, -0.5).normalize();            // lies back along the wing, tip a little down onto the next row
+      xv.crossVectors(n, z).normalize(); n.crossVectors(z, xv).normalize();
+      const len = 0.24 + f.v * 0.2, wid = 0.2 + 0.04 * f.jit;
+      m.makeBasis(xv.multiplyScalar(wid), n, z.multiplyScalar(len)); a.addScaledVector(n, 0.006 + f.v * 0.012); m.setPosition(a);
+      im.setMatrixAt(i, m);
+    });
+    im.instanceMatrix.needsUpdate = true;
+  };
+  return im;
+}
+
+/** Body cards: rows of overlapping feathers laid over the body, pointing back, grey on the mantle and white below. */
+function makeBodyCards(bodyGeo, mat, step) {
+  const p = bodyGeo.attributes.position, nrm = bodyGeo.attributes.normal, around = 0, list = [];
+  const rowsN = (bodyGeo.userData.along ?? 64) + 1, per = (bodyGeo.userData.around ?? 36) + 1;
+  for (let i = 4; i < rowsN - 2; i += step) for (let j = 0; j < per - 1; j += step) {
+    const k = i * per + j, z = p.getZ(k); if (z > 1.2 || z < -1.5) continue;
+    list.push(k);
+  }
+  const im = new THREE.InstancedMesh(featherBlade(), mat, list.length);
+  im.frustumCulled = false; im.castShadow = false;
+  const a = new THREE.Vector3(), n = new THREE.Vector3(), z = new THREE.Vector3(), x = new THREE.Vector3(), m = new THREE.Matrix4(), col = new THREE.Color();
+  list.forEach((k, i) => {
+    a.fromBufferAttribute(p, k); n.fromBufferAttribute(nrm, k).normalize();
+    z.set(0, 0, -1); z.addScaledVector(n, -z.dot(n)).normalize(); z.addScaledVector(n, -0.55).normalize();   // back along the body, tip tucked in
+    x.crossVectors(n, z).normalize(); n.crossVectors(z, x).normalize();
+    const L = 0.26 + ((i * 7) % 5) * 0.02;
+    m.makeBasis(x.multiplyScalar(0.2), n, z.multiplyScalar(L)); a.addScaledVector(n, 0.004); m.setPosition(a); im.setMatrixAt(i, m);
+    const mantle = a.y > 0.12 && Math.abs(a.x) < 0.3 && a.z > -1.3 && a.z < 0.6;
+    im.setColorAt(i, col.setHex(mantle ? 0xb3bfca : 0xf6f7f8).multiplyScalar(0.94 + ((i * 11) % 7) * 0.01));
+  });
+  return im;
+}
+
 /** Grows the individual flight feathers of one wing from GULL_DEF: each is placed along the trailing edge
     column for its place in the wing, fanned out toward the tip, and re-posed every frame by the wing's bend. */
-function makeFeathers(def, mat) {
+function makeFeathers(def, mat, coverMat) {
   let sd = def.seed * 977; const r = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
   const list = [];
   for (let i = 0; i < def.tertials; i++) list.push({ s: 0.04 + i * 0.022, len: 0.5 + r() * 0.2, fan: -0.15 + r() * 0.1, col: def.tone.tertial, w: 1.5 + r() * 0.3 });
@@ -295,7 +365,7 @@ function makeFeathers(def, mat) {
       n.crossVectors(sdir, f0).normalize(); if (n.y < 0) n.negate();
       fd.copy(f0).multiplyScalar(Math.cos(f.fan)).addScaledVector(sdir, Math.sin(f.fan)).normalize();
       b.crossVectors(n, fd).normalize(); n.crossVectors(fd, b).normalize(); // tidy orthonormal frame: x = b, y = n, z = fd
-      m.makeBasis(b.multiplyScalar(0.2 * f.w), n, fd.multiplyScalar(f.len));
+      m.makeBasis(b.multiplyScalar(0.3 * f.w), n, fd.multiplyScalar(f.len));
       a.addScaledVector(f0, -0.16); m.setPosition(a);
       im.setMatrixAt(i, m);
     });
@@ -306,7 +376,7 @@ function makeFeathers(def, mat) {
 
 /** One wing as a bendable grid, painted grey above and pale below.
     Returns a group to position, and bend(shoulder, wrist, tip, sweep) which re-poses it. */
-function makeWing(side, upperMat, underMat, featherMat) {
+function makeWing(side, upperMat, underMat, featherMat, cardMat) {
   const geo = new THREE.PlaneGeometry(1, 1, COLS, ROWS);
   const uv = geo.attributes.uv;
   for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLS; c++) uv.setXY(r * (COLS + 1) + c, c / COLS, 1 - r / ROWS);
@@ -317,6 +387,7 @@ function makeWing(side, upperMat, underMat, featherMat) {
   [top, bottom].forEach((m) => { m.frustumCulled = false; mesh.add(m); });
   mesh.userData.parts = [top, bottom];
   const blades = featherMat ? makeFeathers(GULL_DEF, featherMat) : null; if (blades) mesh.add(blades);
+  const coverts = cardMat ? makeCoverts(cardMat) : null; if (coverts) mesh.add(coverts);
   const ss = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
   /** Bends the wing: each column is placed from the previous one at the angle for its span position. */
@@ -344,6 +415,7 @@ function makeWing(side, upperMat, underMat, featherMat) {
     pos.needsUpdate = true;
     if (normals) geo.computeVertexNormals(); // the costly part: the high-poly wing does it every other frame
     if (blades) blades.userData.place(pos);
+    if (coverts) coverts.userData.place(pos);
   }
   return { mesh, bend };
 }
@@ -372,7 +444,9 @@ export function createBird(detail = 0) {
   const bird = new THREE.Group();
   const body = new THREE.Group();
   bird.add(body);
-  body.add(new THREE.Mesh(sweptShape(BODY, [64, 112, 192][detail], [36, 56, 96][detail]), plumage));
+  const bodyGeo = sweptShape(BODY, [64, 112, 192][detail], [36, 56, 96][detail]);
+  bodyGeo.userData.along = [64, 112, 192][detail]; bodyGeo.userData.around = [36, 56, 96][detail];
+  body.add(new THREE.Mesh(bodyGeo, plumage));
   body.add(new THREE.Mesh(billGeometry(), billMat));
 
   // Eyes: pale yellow iris, small pupil, red-orange orbital ring, a wet highlight
@@ -418,12 +492,17 @@ export function createBird(detail = 0) {
   body.add(tail);
 
   // Wings
-  let featherMat = null;
+  let featherMat = null, cardMat = null;
   if (detail > 0) {
-    featherMat = new THREE.MeshPhysicalMaterial({ map: barbTexture(), side: THREE.DoubleSide, roughness: 0.7, sheen: 0.5, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xffffff), emissive: new THREE.Color(0x24262a) });
-    extras(featherMat, { sss: 0xfff1dc, rim: 0.4 });
+    featherMat = new THREE.MeshPhysicalMaterial({ map: cardTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.7, sheen: 0.5, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xffffff), emissive: new THREE.Color(0x24262a) });
+    featherMat.alphaToCoverage = true; extras(featherMat, { sss: 0xfff1dc, rim: 0.4 }); alphaCut(featherMat);
+    // Alpha cards: small feathers cut out by a texture's alpha (fringed, notched edges), layered over wing and body
+    cardMat = new THREE.MeshPhysicalMaterial({ map: cardTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.75, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xffffff), emissive: new THREE.Color(0x2a2c30) });
+    cardMat.alphaToCoverage = true;
+    extras(cardMat, { sss: 0xfff1dc, rim: 0.45 }); alphaCut(cardMat);
   }
-  const right = makeWing(1, upperMat, underMat, featherMat), left = makeWing(-1, upperMat, underMat, featherMat);
+  const right = makeWing(1, upperMat, underMat, featherMat, cardMat), left = makeWing(-1, upperMat, underMat, featherMat, cardMat);
+  if (cardMat) body.add(makeBodyCards(bodyGeo, cardMat, detail > 1 ? 2 : 3));
   [right, left].forEach((w) => { w.mesh.position.set(0, 0.2, 0.15); body.add(w.mesh); });
 
   const effort0 = 0.5;

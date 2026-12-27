@@ -160,7 +160,7 @@ function addSeabedShader(material, rocky) {
         #endif`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float under = smoothstep(0.2, -1.2, vWPos.y) * smoothstep(-14., -3., vWPos.y);
-        totalEmissiveRadiance += vec3(.9, 1., .85) * caustic(vWPos.xz * .35, uTime) * under * .8 * uSun * diffuseColor.rgb;`);
+        totalEmissiveRadiance += vec3(.95, 1., .9) * causticRGB(vWPos.xz * .35, uTime) * under * 1.05 * uSun * diffuseColor.rgb;`);
   };
 }
 

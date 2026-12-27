@@ -3,7 +3,7 @@
 // (dark in the cracks). They are given to the scanned models that ship without their own.
 import * as THREE from '../vendor/three.module.min.js';
 
-const N = 128; // small tiles, repeated: plenty of detail, and quick to make on a phone
+const N = Math.min(window.innerWidth, window.innerHeight) < 700 ? 128 : 192; // small tiles, repeated: plenty of detail, and quick to make on a phone
 
 function hash(x, y, s) { let h = (x * 374761393 + y * 668265263 + s * 1274126177) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; }
 
@@ -70,12 +70,12 @@ export function enrichMaterial(m, opts = {}) {
   if (!m.metalnessMap) m.metalness = 0;
   if (!m.aoMap && !opts.noAO) { m.aoMap = rep(maps.ao); m.aoMapIntensity = opts.ao ?? 0.9; }
   m.envMapIntensity = opts.env ?? 1;
-  if (opts.sss) {
-    const col = new THREE.Color(opts.sss), rim = opts.rim ?? 0;
+  if (opts.sss || opts.rim) {
+    const col = new THREE.Color(opts.sss ?? 0), rim = opts.rim ?? 0;
     m.onBeforeCompile = (shader) => {
-      shader.uniforms.sssColor = { value: col };
+      shader.uniforms.sssColor = { value: col }; shader.uniforms.skyRim = skyRim;
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 sssColor;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 sssColor, skyRim;')
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           #if NUM_DIR_LIGHTS > 0
           {
@@ -87,8 +87,10 @@ export function enrichMaterial(m, opts = {}) {
             reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * sssColor * back * (1. - wrap * .5) * .65;
           }
           #endif
-          // Fresnel rim: grazing angles pick up the sky's light, giving feathers and leaves a soft sheen at their edges
-          reflectedLight.indirectSpecular += ${rim.toFixed(2)} * pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 4.) * vec3(.55, .65, .8);`);
+          // Fresnel reflection: at grazing angles every surface mirrors the sky (Schlick's approximation, tinted by the sky's actual colour,
+          // and stronger where it is smoother), giving leaves, feathers, wood and plaster their soft sheen at the edges
+          { float fr = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 5.);
+            reflectedLight.indirectSpecular += ${rim.toFixed(2)} * (.04 + .96 * fr) * skyRim * (1.3 - roughnessFactor * .6); }`);
     };
     m.customProgramCacheKey = () => 'sss' + col.getHexString() + rim;
   }
@@ -167,6 +169,9 @@ export const wind = { time: { value: 0 }, strength: { value: 1 } };
 /** Makes a plant material move in the wind. The whole plant leans downwind in gusts, more toward its top (a
     bend that grows with height squared), each instance on its own phase so a grove ripples instead of
     nodding together, and leaves also flutter quickly. geometry gives the plant's height range. */
+/** The sky's colour for Fresnel reflections on land and plants; the world updates it as the light changes. */
+export const skyRim = { value: new THREE.Color(0.55, 0.65, 0.8) };
+
 /** Alpha-cut foliage: sharpens the leaf mask by how fast it changes across a pixel, so the cut-out edge stays crisp and keeps its
     full coverage as the leaves shrink into the distance (plain alpha-test makes distant leaves thin out and shimmer). */
 export function alphaCut(m) {

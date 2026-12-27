@@ -95,7 +95,7 @@ function leafTextures() {
 function leafMaterial(map) {
   const m = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.62, metalness: 0 });
   m.alphaToCoverage = true;
-  enrichMaterial(m, { sss: 0xa8d848, normal: 0.25, ao: 0.5, repeat: 1 });
+  enrichMaterial(m, { sss: 0xa8d848, normal: 0.25, ao: 0.5, repeat: 1, rim: 0.25 });
   alphaCut(m);
   return m;
 }

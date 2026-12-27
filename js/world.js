@@ -13,7 +13,7 @@ import { makeRipples } from './ripples.js';
 import { makeFish } from './fish.js';
 import { enablePCSS } from './pcss.js';
 import { enableAerialPerspective } from './atmosphere.js';
-import { wind } from './surface.js';
+import { wind, skyRim } from './surface.js';
 import { NOISE } from './glsl.js';
 
 /* Sky for each stop: zenith, horizon, sun colour, sun height (radians), night amount. */
@@ -303,6 +303,7 @@ export function createWorld(canvas) {
     o.sunDir.value.copy(dir); o.moonDir.value.copy(moon.position).normalize(); o.fogCol.value.copy(horCol); o.night.value = night;
     seabed.sun.value = Math.max(0, Math.sin(elev) + 0.1) * (1 - night);
     scene.fog.color.copy(horCol);
+    skyRim.value.copy(horCol).lerp(topCol, 0.55).multiplyScalar(1 - night * 0.6);
     // Golden hour: when the sun is low its light turns deep amber and a little stronger, and its warmth bounces back up
     golden = (1 - THREE.MathUtils.smoothstep(elev, 0.1, 0.5)) * THREE.MathUtils.smoothstep(elev, -0.05, 0.06) * (1 - night);
     sunCol.lerp(tmpA.setHex(0xff9a40), golden * 0.4);
