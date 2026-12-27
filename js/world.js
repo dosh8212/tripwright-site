@@ -9,6 +9,8 @@ import { createPost } from './post.js';
 import { createFilmGull } from './film-gull.js';
 import { dressIslands } from './scanned.js';
 import { makeParticles, makeShore } from './particles.js';
+import { makeRipples } from './ripples.js';
+import { makeFish } from './fish.js';
 import { enablePCSS } from './pcss.js';
 import { enableAerialPerspective } from './atmosphere.js';
 import { wind } from './surface.js';
@@ -183,7 +185,10 @@ export function createWorld(canvas) {
   const camera = new THREE.PerspectiveCamera(55, 1, 1, 6000);
 
   const sky = makeSky(mobile); scene.add(sky.mesh);
-  const ocean = makeOcean(mobile); scene.add(ocean.mesh);
+  const ripples = makeRipples(mobile); // a small shallow-water simulation: splashes spread as real rings
+  const ocean = makeOcean(mobile, ripples); scene.add(ocean.mesh);
+  const fish = makeFish(ISLANDS.flatMap((c, i) => [{ center: c, radius: 36, count: i === 5 ? 14 : 24 }, { center: c, radius: 50, count: 16 }]), mobile); scene.add(fish.group);
+  fish.onSplash = (x, z, k) => ripples.splash(x, z, k * 1.6, 1.8);
   ocean.uniforms.calmAt.value.forEach((v, i) => v.set(ISLANDS[i].x, ISLANDS[i].z)); // sheltered water round each island
   const stars = makeStars(); scene.add(stars);
   const clouds = makeClouds(); scene.add(clouds.group);
@@ -226,7 +231,8 @@ export function createWorld(canvas) {
     }
   });
   const shore = makeShore(shoreEmit, mobile); scene.add(shore.points);
-  const bird = createBird(); bird.scale.setScalar(1.15); scene.add(bird);
+  const generatedGull = /[?&]gull=generated/.test(location.search) || location.hash === '#generated-gull';
+  const bird = createBird(generatedGull ? (mobile ? 1 : 2) : 0); bird.scale.setScalar(1.15); scene.add(bird);
   bird.traverse((m) => { if (m.isMesh) m.castShadow = true; });
   const route = makeRoute();
   // Landing: after circling Home Port the gull glides down onto the last post of its dock
@@ -236,7 +242,6 @@ export function createWorld(canvas) {
   // The filmed gull (cut out of the AI video) flies in place of the 3D one once its clips load.
   // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
   // ?gull=generated (or #generated-gull) flies the gull built in code (js/bird.js) instead of the filmed one
-  const generatedGull = /[?&]gull=generated/.test(location.search) || location.hash === '#generated-gull';
   const filmGull = generatedGull ? { group: new THREE.Group(), ready: false, failed: true, allLoaded: true, update() {} } : createFilmGull(); scene.add(filmGull.group);
   const dressed = dressIslands(islands).catch(() => false); // scanned palms, rocks and buildings, loaded nearest-first
   const floaters = [], tmpV = new THREE.Vector3(), tmpSize = new THREE.Vector2();
@@ -400,6 +405,13 @@ export function createWorld(canvas) {
       o.position.y = base + h;
       o.rotation.set(Math.atan2(side - h, 1.2) * 0.8, o.rotation.y, -Math.atan2(ahead - h, 1.2) * 0.8);
     });
+    // Fish, and the ripple simulation: it sits over the island the gull is nearest, and the gull's low pass and the boats stir it
+    fish.update(state.time, night);
+    { let bi = 0, bd = 1e9; ISLANDS.forEach((c, i) => { const d = Math.hypot(c.x - bird.position.x, c.z - bird.position.z); if (d < bd) { bd = d; bi = i; } });
+      ripples.recentre(ISLANDS[bi].x, ISLANDS[bi].z, renderer);
+      if (bird.position.y < 7 && film < 7.6 && Math.random() < dt * 9) ripples.splash(bird.position.x + (Math.random() - 0.5) * 3, bird.position.z + (Math.random() - 0.5) * 3, 0.12 * (1 - bird.position.y / 7), 1.4);
+      floaters.forEach(({ o }) => { if (Math.random() < dt * 1.5) { o.getWorldPosition(tmpV); ripples.splash(tmpV.x + (Math.random() - 0.5) * 1.5, tmpV.z + (Math.random() - 0.5) * 1.5, 0.15, 1.2); } });
+      ripples.step(renderer, dt); }
     clouds.group.children.forEach((c, i) => { c.material.opacity = c.userData.base * (i < 70 ? THREE.MathUtils.clamp(1.4 - film * 1.2, 0, 1) : 1); });
     const bufH = renderer.getDrawingBufferSize(tmpSize).y;
     const du = dust.uniforms;

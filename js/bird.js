@@ -8,7 +8,11 @@ import { enrichMaterial } from './surface.js';
 import * as THREE from '../vendor/three.module.min.js';
 
 const SPAN = 5.2;          // one wing, shoulder to tip
-const COLS = 32, ROWS = 8; // wing mesh resolution (span x chord)
+let COLS = 32, ROWS = 8; // wing mesh resolution (span x chord); createBird(detail) raises it for the high-poly gull
+
+/* The gull's definition: everything the procedural generator needs to grow one. Change the numbers (or the seed)
+   and a different bird comes out, with every feather's length, fan angle and tone drawn from the seed. */
+export const GULL_DEF = { seed: 7, primaries: 10, secondaries: 16, tertials: 5, primaryLen: [1.05, 1.5], secondaryLen: [0.55, 0.8], fan: 0.62, tone: { primary: 0x1c1f24, inner: 0xa0aab4, secondary: 0xb2bcc6, tertial: 0xc0c9d1 } };
 const W = 1024, H = 512;   // wing texture size
 
 /* ---------- Feather painting ---------- */
@@ -236,9 +240,73 @@ function edges(s) {
   return [le, te];
 }
 
+/** One flight feather as a mesh: a curved blade with a tapering vane, a raised shaft and 3 x 11 segments (nose along +z). */
+function featherBlade() {
+  const SEG = 11, pos = [], uv = [], idx = [];
+  for (let i = 0; i <= SEG; i++) {
+    const t = i / SEG, w = Math.pow(Math.sin(Math.PI * Math.pow(Math.min(t, 1), 0.62)), 0.75) * 0.5 * (t < 0.04 ? t / 0.04 : 1) + 0.012;
+    const droop = -0.16 * t * t, ridge = 0.012 * (1 - t);
+    for (let k = -1; k <= 1; k++) pos.push(k * w, droop + (k === 0 ? ridge : -Math.abs(k) * w * 0.12), t), uv.push((k + 1) / 2, t);
+  }
+  for (let i = 0; i < SEG; i++) for (let k = 0; k < 2; k++) { const a = i * 3 + k, b = a + 3; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+/** Barb texture: fine diagonal barbs either side of a pale shaft, with a soft darker edge (greyscale, tinted per feather). */
+function barbTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const x = c.getContext('2d'); x.fillStyle = '#e9e9e9'; x.fillRect(0, 0, 64, 256);
+  let sd = 21; const r = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 360; i++) {
+    const v = r() * 256, side = r() < 0.5 ? -1 : 1, u = 32 + side * (2 + r() * 28);
+    x.strokeStyle = `rgba(${r() < 0.5 ? '120,120,120' : '255,255,255'},${0.08 + r() * 0.18})`; x.lineWidth = 0.6 + r() * 0.8;
+    x.beginPath(); x.moveTo(32, v + 10); x.lineTo(u, v - 12 - r() * 8); x.stroke();
+  }
+  x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 2; x.beginPath(); x.moveTo(32, 256); x.lineTo(32, 0); x.stroke();
+  const e = x.createLinearGradient(0, 0, 64, 0); e.addColorStop(0, 'rgba(60,60,60,.35)'); e.addColorStop(.18, 'rgba(60,60,60,0)'); e.addColorStop(.82, 'rgba(60,60,60,0)'); e.addColorStop(1, 'rgba(60,60,60,.35)');
+  x.fillStyle = e; x.fillRect(0, 0, 64, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+
+/** Grows the individual flight feathers of one wing from GULL_DEF: each is placed along the trailing edge
+    column for its place in the wing, fanned out toward the tip, and re-posed every frame by the wing's bend. */
+function makeFeathers(def, mat) {
+  let sd = def.seed * 977; const r = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+  const list = [];
+  for (let i = 0; i < def.tertials; i++) list.push({ s: 0.04 + i * 0.022, len: 0.5 + r() * 0.2, fan: -0.15 + r() * 0.1, col: def.tone.tertial, w: 1.5 + r() * 0.3 });
+  for (let i = 0; i < def.secondaries; i++) { const t = i / (def.secondaries - 1); list.push({ s: 0.13 + t * 0.4, len: def.secondaryLen[0] + (def.secondaryLen[1] - def.secondaryLen[0]) * Math.sin(t * 2.4) + r() * 0.08, fan: -0.05 + t * 0.12 + (r() - 0.5) * 0.05, col: def.tone.secondary, w: 1.3 + r() * 0.3 }); }
+  for (let i = 0; i < def.primaries; i++) {
+    const t = i / (def.primaries - 1);
+    list.push({ s: 0.56 + t * 0.4, len: def.primaryLen[0] + (def.primaryLen[1] - def.primaryLen[0]) * Math.sin(Math.PI * (0.25 + t * 0.7)) * (1 - t * 0.15) + r() * 0.06, fan: 0.1 + t * def.fan + (r() - 0.5) * 0.05, col: i < 3 ? def.tone.inner : def.tone.primary, w: 1.15 - t * 0.2 + r() * 0.15 });
+  }
+  const im = new THREE.InstancedMesh(featherBlade(), mat, list.length);
+  im.frustumCulled = false; im.castShadow = false;
+  const col = new THREE.Color(); list.forEach((f, i) => im.setColorAt(i, col.setHex(f.col).multiplyScalar(0.92 + r() * 0.16)));
+  const f0 = new THREE.Vector3(), sdir = new THREE.Vector3(), n = new THREE.Vector3(), fd = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), xa = new THREE.Vector3(), m = new THREE.Matrix4();
+  const at = (pos, r2, c, out) => out.fromBufferAttribute(pos, r2 * (COLS + 1) + c);
+  im.userData.place = (pos) => {
+    list.forEach((f, i) => {
+      const c = Math.round(f.s * COLS);
+      at(pos, ROWS, c, a); at(pos, ROWS - 1, c, b); f0.subVectors(a, b).normalize();
+      at(pos, ROWS, Math.min(COLS, c + 1), xa); at(pos, ROWS, Math.max(0, c - 1), sdir); sdir.subVectors(xa, sdir).normalize();
+      n.crossVectors(sdir, f0).normalize(); if (n.y < 0) n.negate();
+      fd.copy(f0).multiplyScalar(Math.cos(f.fan)).addScaledVector(sdir, Math.sin(f.fan)).normalize();
+      b.crossVectors(n, fd).normalize(); n.crossVectors(fd, b).normalize(); // tidy orthonormal frame: x = b, y = n, z = fd
+      m.makeBasis(b.multiplyScalar(0.2 * f.w), n, fd.multiplyScalar(f.len));
+      a.addScaledVector(f0, -0.16); m.setPosition(a);
+      im.setMatrixAt(i, m);
+    });
+    im.instanceMatrix.needsUpdate = true;
+  };
+  return im;
+}
+
 /** One wing as a bendable grid, painted grey above and pale below.
     Returns a group to position, and bend(shoulder, wrist, tip, sweep) which re-poses it. */
-function makeWing(side, upperMat, underMat) {
+function makeWing(side, upperMat, underMat, featherMat) {
   const geo = new THREE.PlaneGeometry(1, 1, COLS, ROWS);
   const uv = geo.attributes.uv;
   for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLS; c++) uv.setXY(r * (COLS + 1) + c, c / COLS, 1 - r / ROWS);
@@ -248,6 +316,7 @@ function makeWing(side, upperMat, underMat) {
   const top = new THREE.Mesh(geo, upperMat[side > 0 ? 0 : 1]), bottom = new THREE.Mesh(geo, underMat[side > 0 ? 0 : 1]);
   [top, bottom].forEach((m) => { m.frustumCulled = false; mesh.add(m); });
   mesh.userData.parts = [top, bottom];
+  const blades = featherMat ? makeFeathers(GULL_DEF, featherMat) : null; if (blades) mesh.add(blades);
   const ss = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
   /** Bends the wing: each column is placed from the previous one at the angle for its span position. */
@@ -274,12 +343,15 @@ function makeWing(side, upperMat, underMat) {
     }
     pos.needsUpdate = true;
     geo.computeVertexNormals();
+    if (blades) blades.userData.place(pos);
   }
   return { mesh, bend };
 }
 
 /** Creates the bird. Call bird.flap(dt, effort, legs, fold) every frame; effort 0 = glide, 1 = hard flapping. */
-export function createBird() {
+export function createBird(detail = 0) {
+  // detail 0: the light bird; 1: richer mesh for phones; 2: high-poly with individually grown feathers
+  COLS = [32, 64, 112][detail]; ROWS = [8, 14, 26][detail];
   const extras = (m, o) => enrichMaterial(m, Object.assign({ noAO: true, normal: 0.18, repeat: 5, rough: 1 }, o));
   // A little emissive lift stands in for light bounced up off the sea onto white undersides
   const feathers = (map, side, lift) => new THREE.MeshPhysicalMaterial({
@@ -300,7 +372,7 @@ export function createBird() {
   const bird = new THREE.Group();
   const body = new THREE.Group();
   bird.add(body);
-  body.add(new THREE.Mesh(sweptShape(BODY, 64, 36), plumage));
+  body.add(new THREE.Mesh(sweptShape(BODY, [64, 112, 192][detail], [36, 56, 96][detail]), plumage));
   body.add(new THREE.Mesh(billGeometry(), billMat));
 
   // Eyes: pale yellow iris, small pupil, red-orange orbital ring, a wet highlight
@@ -346,7 +418,12 @@ export function createBird() {
   body.add(tail);
 
   // Wings
-  const right = makeWing(1, upperMat, underMat), left = makeWing(-1, upperMat, underMat);
+  let featherMat = null;
+  if (detail > 0) {
+    featherMat = new THREE.MeshPhysicalMaterial({ map: barbTexture(), side: THREE.DoubleSide, roughness: 0.7, sheen: 0.5, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xffffff), emissive: new THREE.Color(0x24262a) });
+    extras(featherMat, { sss: 0xfff1dc, rim: 0.4 });
+  }
+  const right = makeWing(1, upperMat, underMat, featherMat), left = makeWing(-1, upperMat, underMat, featherMat);
   [right, left].forEach((w) => { w.mesh.position.set(0, 0.2, 0.15); body.add(w.mesh); });
 
   let phase = 0, ampS = 0.3, beats = 0, glideLeft = 0, lastSin = 0;

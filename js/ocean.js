@@ -71,8 +71,9 @@ export function waveHeight(x, z, t, calmAt) {
 }
 
 /** Creates the ocean. Call setScene(colorTex, depthTex, w, h) each frame before drawing it. */
-export function makeOcean(mobile) {
+export function makeOcean(mobile, ripple) {
   const uniforms = {
+    ...(ripple ? ripple.uniforms : { tRipple: { value: null }, rippleCenter: { value: new THREE.Vector2(1e6, 1e6) }, rippleSize: { value: 140 } }),
     time: { value: 0 }, night: { value: 0 },
     top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonDir: { value: new THREE.Vector3(0, 1, 0) }, moonCol: { value: new THREE.Color(0xcfdcff) },
     fogCol: { value: new THREE.Color() }, fogNear: { value: 260 }, fogFar: { value: 1500 },
@@ -81,7 +82,7 @@ export function makeOcean(mobile) {
     calmAt: { value: Array.from({ length: 7 }, () => new THREE.Vector2(1e5, 1e5)) },
   };
   const mat = new THREE.ShaderMaterial({
-    uniforms, side: THREE.DoubleSide,
+    uniforms, side: THREE.DoubleSide, defines: { RAYMARCH: 1 },
     vertexShader: /* glsl */ `${WAVE_FN}
       varying vec3 vWorld; varying vec2 vBase; varying float vDist, vHeight;
       void main(){
@@ -100,7 +101,7 @@ export function makeOcean(mobile) {
     fragmentShader: /* glsl */ `${WAVE_FN}${NOISE}${AERIAL_GLSL}
       uniform float night, fogNear, fogFar, camNear, camFar;
       uniform vec3 top, hor, sunCol, sunDir, fogCol, moonDir, moonCol;
-      uniform sampler2D tScene, tDepth, tRefl; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res;
+      uniform sampler2D tScene, tDepth, tRefl, tRipple; uniform mat4 reflVP; uniform float reflOn; uniform vec2 res; uniform vec2 rippleCenter; uniform float rippleSize; uniform mat4 projectionMatrix;
       varying vec3 vWorld; varying vec2 vBase; varying float vDist, vHeight;
 
       vec3 skyAt(vec3 d){
@@ -145,6 +146,15 @@ export function makeOcean(mobile) {
         vec2 g = mix(ripples(vWorld.xz - fl * p0 * 14.), ripples(vWorld.xz - fl * p1 * 14.), abs(1. - 2. * p0));
         n = normalize(n + vec3(-g.x, 0., -g.y) * .8 * fade);
 
+        // The simulated surface: rings from fish splashes, the gull's wake and boats, added as extra slope
+        vec2 ru = (vWorld.xz - rippleCenter) / rippleSize + .5;
+        if (ru.x > .02 && ru.x < .98 && ru.y > .02 && ru.y < .98) {
+          float te = ${mobile ? '1./128.' : '1./256.'};
+          float hl = texture2D(tRipple, ru - vec2(te, 0.)).x, hr = texture2D(tRipple, ru + vec2(te, 0.)).x;
+          float hd = texture2D(tRipple, ru - vec2(0., te)).x, hu = texture2D(tRipple, ru + vec2(0., te)).x;
+          vec2 e = abs(ru - .5) * 2.;
+          n = normalize(n + vec3(hl - hr, 0., hd - hu) * 14. * (1. - smoothstep(.7, .98, max(e.x, e.y))) * (1. - smoothstep(60., 260., vDist)));
+        }
         vec3 V = normalize(cameraPosition - vWorld);
         float ndv = max(dot(n, V), 0.);
         float F = .02 + .98 * pow(1. - ndv, 5.);
@@ -164,6 +174,38 @@ export function makeOcean(mobile) {
         vec2 ruv = clamp(uv + n.xz * .035 * fade, .001, .999);
         float sd = lin(texture2D(tDepth, ruv).x);
         if (sd < vDist) { ruv = uv; sd = lin(texture2D(tDepth, uv).x); }
+        // Ray-march the refracted ray down through the water against the depth of the seabed (screen space):
+        // a few coarse steps to find where it goes under the bed, then bisection to land on it, so
+        // the bed bends and wobbles with the waves the way it does through real water.
+        #if RAYMARCH
+        if (fade > .02) {
+          vec3 rd = refract(-V, n, .75);
+          vec3 ro = vWorld;
+          float span = min(sd - vDist, 14.) / max(-rd.y, .2) + 1.;   // march no further than the bed in view
+          float t0 = 0., t1 = span, hit = -1.;
+          for (int i = 0; i < ${mobile ? 6 : 10}; i++) {
+            float tt = span * (float(i) + 1.) / ${mobile ? '6.' : '10.'};
+            vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * tt, 1.);
+            vec2 puv = c.xy / c.w * .5 + .5;
+            if (puv.x < .001 || puv.x > .999 || puv.y < .001 || puv.y > .999) break;
+            float rz = c.w, bz = lin(texture2D(tDepth, puv).x);
+            if (bz < rz - .02) { t1 = tt; hit = 1.; break; }
+            t0 = tt;
+          }
+          if (hit > 0.) {
+            for (int j = 0; j < 4; j++) {
+              float tm = (t0 + t1) * .5;
+              vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * tm, 1.);
+              vec2 puv = c.xy / c.w * .5 + .5;
+              if (lin(texture2D(tDepth, clamp(puv, .001, .999)).x) < c.w - .02) t1 = tm; else t0 = tm;
+            }
+            vec4 c = projectionMatrix * viewMatrix * vec4(ro + rd * t1, 1.);
+            vec2 puv = clamp(c.xy / c.w * .5 + .5, .001, .999);
+            float bz = lin(texture2D(tDepth, puv).x);
+            if (bz > vDist) { ruv = mix(ruv, puv, fade); sd = mix(sd, bz, fade); }
+          }
+        }
+        #endif
         float thick = max(sd - vDist, 0.);
         float depth = thick * clamp(V.y + .12, .12, 1.);
         vec3 below = texture2D(tScene, ruv).rgb * mix(1., .65, night);
