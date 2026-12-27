@@ -3,6 +3,7 @@
 // repeated ones (palms, ferns, rocks) are drawn as instances so dozens cost about as much as one.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/addons/GLTFLoader.js';
+import { enrichMaterial } from './surface.js';
 
 const FILES = { palm: 'models/palm.glb', fern: 'models/fern.glb', rock: 'models/rock.glb', house: 'models/house.glb',
   lighthouse: 'models/lighthouse.glb', hut: 'models/hut.glb', bridge: 'models/bridge.glb', boat: 'models/boat.glb' };
@@ -82,6 +83,15 @@ function loadAll(loader, names, models) {
       const box = new THREE.Box3().setFromObject(g.scene);
       // The coastal rock scan is dark wet stone; lift it to read as sunlit rock in this brighter scene
       if (k === 'rock') g.scene.traverse((o) => { if (o.isMesh) o.material.color.setScalar(5); });
+      // Procedural normal / roughness / occlusion maps for scans without their own, and see-through glow for leaves
+      const leafy = k === 'palm' || k === 'fern';
+      g.scene.traverse((o) => {
+        if (!o.isMesh) return;
+        if (o.geometry.attributes.uv && !o.geometry.attributes.uv1) o.geometry.setAttribute('uv1', o.geometry.attributes.uv); // occlusion map reads uv1
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => enrichMaterial(mm, leafy
+          ? { sss: mm.alphaTest > 0 ? 0x9ad23c : 0x3f5a1a, normal: 0.35, ao: 0.6, repeat: 2 }
+          : { normal: k === 'rock' ? 0.9 : 0.5, repeat: k === 'rock' ? 4 : 3, rough: k === 'boat' ? 0.8 : 1 }));
+      });
       models[k] = { scene: g.scene, parts: parts(g.scene), size: box.getSize(new THREE.Vector3()), min: box.min.clone() };
       res(next());
     }, undefined, () => res(next()));

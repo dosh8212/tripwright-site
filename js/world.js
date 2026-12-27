@@ -8,6 +8,8 @@ import { seabed } from './terrain.js';
 import { createPost } from './post.js';
 import { createFilmGull } from './film-gull.js';
 import { dressIslands } from './scanned.js';
+import { makeParticles } from './particles.js';
+import { NOISE } from './glsl.js';
 
 /* Sky for each stop: zenith, horizon, sun colour, sun height (radians), night amount. */
 const SKIES = [
@@ -48,18 +50,27 @@ function cloudTexture() {
 function makeSky() {
   const uniforms = {
     top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sunCol: { value: new THREE.Color() },
-    sunDir: { value: new THREE.Vector3(0, 0.3, -1).normalize() }, night: { value: 0 },
+    sunDir: { value: new THREE.Vector3(0, 0.3, -1).normalize() }, night: { value: 0 }, time: { value: 0 },
   };
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), new THREE.ShaderMaterial({
     uniforms, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-    fragmentShader: `uniform vec3 top, hor, sunCol, sunDir; uniform float night; varying vec3 vDir;
+    fragmentShader: `uniform vec3 top, hor, sunCol, sunDir; uniform float night, time; varying vec3 vDir;
+      ${NOISE}
       void main(){
         float h = max(vDir.y, 0.);
         vec3 col = mix(hor, top, pow(h, .45));
         col = mix(col, hor * .8, smoothstep(0., -.08, vDir.y));
         float s = max(dot(vDir, sunDir), 0.);
-        col += sunCol * (pow(s, 900.) * 3. + pow(s, 24.) * .45 * (1. - night * .6));
+        col += sunCol * (pow(s, 900.) * 3. + pow(s, 24.) * .45 * (1. - night * .6) + pow(s, 5.) * .08 * (1. - night));
+        // thin high cloud: procedural noise stretched along the horizon, lit on the sun's side and warmed by it
+        if (vDir.y > .02) {
+          vec2 cp = vDir.xz / (vDir.y + .22) * 2.2 + time * vec2(.004, .0015);
+          float cl = fbm3(cp * vec2(1., 2.2)) * .8 + fbm3(cp * 3.7) * .3;
+          float cov = smoothstep(.62, .95, cl) * smoothstep(.02, .22, vDir.y) * (1. - night * .8);
+          vec3 cc = mix(hor, vec3(1.), .55) * (.8 + pow(s, 6.) * 1.2) + sunCol * pow(s, 3.) * .25;
+          col = mix(col, cc, cov * .55);
+        }
         gl_FragColor = vec4(col, 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -123,10 +134,17 @@ export function createWorld(canvas) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Soft shadows: on a computer the shadow map is blurred (variance shadows) so edges fade out like real sunlight;
+  // phones keep the cheaper filtered kind. The map is drawn once per frame, in the first pass, and reused.
+  renderer.shadowMap.type = mobile ? THREE.PCFSoftShadowMap : THREE.VSMShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   // What lies under the water (seabed, island slopes), drawn first so the sea can show it through
   const under = new THREE.WebGLRenderTarget(4, 4, { depthTexture: new THREE.DepthTexture(4, 4), samples: 0 });
   const underScale = mobile ? 0.6 : 1;
+  // The sea's planar reflection: the world drawn again from under the water, mirrored, at reduced size
+  const refl = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 0 });
+  const reflScale = mobile ? 0.3 : 0.5, reflCam = new THREE.PerspectiveCamera(), reflPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.05);
+  const reflUp = new THREE.Vector3(), reflDir = new THREE.Vector3(), reflVP = new THREE.Matrix4();
   const post = createPost(renderer, mobile); // glow, light shafts, colour grade (js/post.js)
 
   const scene = new THREE.Scene();
@@ -140,6 +158,20 @@ export function createWorld(canvas) {
   const clouds = makeClouds(); scene.add(clouds.group);
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x2a6f8a, 1.2); scene.add(hemi);
+  // HDRI sky lighting: the procedural sky (with its sun, haze and clouds) is baked into a prefiltered environment
+  // map that lights every surface and gives the shiny ones something to reflect. Rebuilt as the sky changes.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envSky = makeSky(), envScene = new THREE.Scene(); envScene.add(envSky.mesh);
+  let envRT = null, envFilm = -9, envAge = 99;
+  function updateEnv(film, force) {
+    if (!force && (Math.abs(film - envFilm) < 0.06 || ++envAge < 8)) return;
+    envFilm = film; envAge = 0;
+    ['top', 'hor', 'sunCol', 'sunDir'].forEach((k) => envSky.uniforms[k].value.copy(sky.uniforms[k].value));
+    envSky.uniforms.night.value = sky.uniforms.night.value;
+    const old = envRT; envRT = pmrem.fromScene(envScene, 0, 1, 4000);
+    scene.environment = envRT.texture; if (old) old.dispose();
+  }
+  const dust = makeParticles(mobile); scene.add(dust.points);
   const sun = new THREE.DirectionalLight(0xffffff, 2.2); scene.add(sun, sun.target);
   sun.castShadow = true;
   sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
@@ -162,7 +194,7 @@ export function createWorld(canvas) {
   // The 3D bird stays as an invisible stand-in so the gull still casts a shadow.
   const filmGull = createFilmGull(); scene.add(filmGull.group);
   dressIslands(islands); // scanned palms, rocks and buildings, loaded nearest-first
-  const floaters = [], tmpV = new THREE.Vector3();
+  const floaters = [], tmpV = new THREE.Vector3(), tmpSize = new THREE.Vector2();
   islands.forEach((g) => g.traverse((o) => { if (o.userData.role === 'boat') floaters.push({ o, base: -0.1 }); }));
   // Final shot: Home Port seen from the sea side of its boat, dock and houses behind
   const boatW = islands[6].localToWorld(new THREE.Vector3(-7, 0.6, 33));
@@ -217,7 +249,7 @@ export function createWorld(canvas) {
     // Shadows cover the island in view (or the bird at departure)
     const focus = film >= 1 ? ISLANDS[Math.min(Math.floor(film + 0.45), 7) - 1] || ISLANDS[6] : state.look;
     sun.target.position.copy(focus); sun.position.copy(focus).addScaledVector(dir.y > 0.05 ? dir : new THREE.Vector3(0, 1, 0), 300);
-    hemi.color.copy(topCol).lerp(new THREE.Color(0xffffff), 0.5); hemi.intensity = 0.55 + (1 - night) * 0.75;
+    hemi.color.copy(topCol).lerp(new THREE.Color(0xffffff), 0.5); hemi.intensity = 0.3 + (1 - night) * 0.4; // the sky map (below) supplies the rest of the ambient light
     moon.intensity = night * 0.9;
     stars.material.opacity = Math.max(0, night - 0.1) * 1.1;
     clouds.mats.forEach((m) => { m.color.copy(horCol).lerp(new THREE.Color(0xffffff), 0.6 - night * 0.5); });
@@ -228,6 +260,8 @@ export function createWorld(canvas) {
   function render(film, dt) {
     state.time += dt;
     const night = applySky(film);
+    updateEnv(film, !envRT);
+    sky.uniforms.time.value = state.time;
     ocean.uniforms.time.value = state.time;
     seabed.time.value = state.time;
 
@@ -313,17 +347,38 @@ export function createWorld(canvas) {
       o.rotation.set(Math.atan2(side - h, 1.2) * 0.8, o.rotation.y, -Math.atan2(ahead - h, 1.2) * 0.8);
     });
     clouds.group.children.forEach((c, i) => { c.material.opacity = c.userData.base * (i < 70 ? THREE.MathUtils.clamp(1.4 - film * 1.2, 0, 1) : 1); });
-    // Pass 1: everything except sea, sky and clouds into a texture; pass 2: the full scene
+    const bufH = renderer.getDrawingBufferSize(tmpSize).y;
+    const du = dust.uniforms;
+    du.time.value = state.time; du.sunDir.value.copy(sky.uniforms.sunDir.value); du.sunCol.value.copy(sunCol); du.horCol.value.copy(horCol);
+    du.night.value = night; du.cam.value.copy(camera.position); du.scale.value = camera.projectionMatrix.elements[5] * bufH * 0.5;
+    du.amount.value = 1 - 0.5 * night;
+    // Pass 0: the mirror image for the sea (also draws this frame's shadow map)
     ocean.mesh.position.set(camera.position.x, 0, camera.position.z);
+    ocean.mesh.visible = false; dust.points.visible = false;
+    camera.getWorldDirection(reflDir);
+    reflCam.position.set(camera.position.x, -camera.position.y, camera.position.z);
+    reflUp.set(0, 1, 0).applyQuaternion(camera.quaternion); reflUp.y *= -1; reflCam.up.copy(reflUp);
+    reflCam.lookAt(camera.position.x + reflDir.x, -camera.position.y - reflDir.y, camera.position.z + reflDir.z);
+    reflCam.projectionMatrix.copy(camera.projectionMatrix); reflCam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+    reflCam.updateMatrixWorld();
+    reflVP.multiplyMatrices(reflCam.projectionMatrix, reflCam.matrixWorldInverse);
+    ocean.uniforms.reflVP.value.copy(reflVP);
+    renderer.shadowMap.needsUpdate = true;
+    renderer.clippingPlanes = [reflPlane];
+    renderer.setRenderTarget(refl);
+    renderer.render(scene, reflCam);
+    renderer.clippingPlanes = [];
+    // Pass 1: everything except sea, sky and clouds into a texture; pass 2: the full scene
     ocean.mesh.visible = false; sky.mesh.visible = false; clouds.group.visible = false; stars.visible = false; filmGull.group.visible = false;
     // No haze under water (the sea adds its own), so push the fog away for this pass
     const fogNear = scene.fog.near, fogFar = scene.fog.far;
     scene.fog.near = 1e6; scene.fog.far = 2e6;
+    dust.points.visible = false;
     renderer.setRenderTarget(under);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     scene.fog.near = fogNear; scene.fog.far = fogFar;
-    ocean.mesh.visible = true; sky.mesh.visible = true; clouds.group.visible = true; stars.visible = true; filmGull.group.visible = filmed;
+    ocean.mesh.visible = true; dust.points.visible = true; sky.mesh.visible = true; clouds.group.visible = true; stars.visible = true; filmGull.group.visible = filmed;
     renderer.setRenderTarget(post.target);
     renderer.render(scene, camera);
     // Where the sun sits on screen, for the light shafts
@@ -333,6 +388,7 @@ export function createWorld(canvas) {
     const onScreen = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(sp.x), Math.abs(sp.y)), 0.9, 1.6);
     const vis = THREE.MathUtils.smoothstep(inFront, 0.1, 0.5) * onScreen * THREE.MathUtils.smoothstep(sd.y, -0.03, 0.06) * (1 - night);
     post.setSun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, vis, night);
+    post.setMotion(under.depthTexture, camera, 1 + near * 0.8); // motion blur is strongest as the camera sweeps past an island
     post.finish(dt);
   }
 
@@ -355,6 +411,8 @@ export function createWorld(canvas) {
     under.setSize(Math.round(buf.x * underScale), Math.round(buf.y * underScale));
     ocean.uniforms.res.value.copy(buf);
     post.setSize(buf.x, buf.y);
+    refl.setSize(Math.max(1, Math.round(buf.x * reflScale)), Math.max(1, Math.round(buf.y * reflScale)));
+    ocean.uniforms.tRefl.value = refl.texture; ocean.uniforms.reflOn.value = 1;
     ocean.uniforms.tScene.value = under.texture; ocean.uniforms.tDepth.value = under.depthTexture;
     camera.aspect = w / h;
     camera.fov = w < h ? 68 : 55;

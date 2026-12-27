@@ -111,6 +111,29 @@ function addSeabedShader(material, rocky) {
           float rc = cos(vWPos.x * .5 + vWPos.z * .85 + fbm3(vWPos.xz * .07) * 9. + fbm3(vWPos.xz * .4) * 1.5);
           normal = normalize(normal - (viewMatrix * vec4(.5 * rc, 0., .85 * rc, 0.)).xyz * .28 * sub2);
         }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        {
+          // wet sand near the water is glossy; dry sand and grass are dull and grainy; rock is rough and uneven
+          float wetS = smoothstep(.9, .05, vWPos.y) * smoothstep(-1.5, 0., vWPos.y);
+          float gl = vnoise(vWPos.xz * 6.) * .5 + vnoise(vWPos.xz * 21.) * .5;
+          roughnessFactor = clamp(mix(.9 + (gl - .5) * .25, .3 + gl * .2, wetS) + smoothstep(.32, .55, 1. - vWNrm.y) * .06, .2, 1.);
+        }`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        {
+          // occlusion in hollows: noise valleys, the foot of steep slopes, and under foliage
+          float cav = fbm3(vWPos.xz * 2.3) * .6 + vnoise(vWPos.xz * 9.) * .4;
+          float aoP = clamp(.62 + cav * .55 + (vWNrm.y - .6) * .35, .35, 1.) ;
+          aoP = mix(1., aoP, smoothstep(.2, 1., vWPos.y));
+          reflectedLight.indirectDiffuse *= aoP; reflectedLight.indirectSpecular *= aoP;
+          reflectedLight.directDiffuse *= mix(1., aoP, .25);
+        }
+        #if NUM_DIR_LIGHTS > 0
+        {
+          // light scattering inside thin wet sand along the shore: a soft warm lift in the lit side
+          float wetEdge = smoothstep(.9, .15, vWPos.y) * smoothstep(-.4, .2, vWPos.y);
+          reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * vec3(1., .62, .38) * wetEdge * .18;
+        }
+        #endif`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         float under = smoothstep(0.2, -1.2, vWPos.y) * smoothstep(-14., -3., vWPos.y);
         totalEmissiveRadiance += vec3(.9, 1., .85) * caustic(vWPos.xz * .35, uTime) * under * .8 * uSun * diffuseColor.rgb;`);
