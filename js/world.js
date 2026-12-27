@@ -254,9 +254,9 @@ export function createWorld(canvas) {
   const finOut = new THREE.Vector3().subVectors(boatW, ISLANDS[6]).setY(0).normalize();
   const finSide = new THREE.Vector3(-finOut.z, 0, finOut.x), finCam = new THREE.Vector3();
   let pull = 1, pullBase = 1, fitPull = 1; // how far the camera backs off on a tall screen, so the same width of sea and island fits as on a wide one
-  const setFinCam = () => finCam.copy(boatW).addScaledVector(finOut, 22 * pull).addScaledVector(finSide, 7 * pull).add(new THREE.Vector3(0, 5 + 2 * (pull - 1), 0));
+  const setFinCam = () => finCam.copy(boatW).addScaledVector(finOut, 17 * pull).addScaledVector(finSide, 5.5 * pull).add(new THREE.Vector3(0, 5 + 2 * (pull - 1), 0));
   setFinCam();
-  const finLook = boatW.clone().lerp(ISLANDS[6], 0.4).setY(3.5);
+  const finLook = boatW.clone().lerp(ISLANDS[6], 0.28).setY(1.3); // looks at the boat first, with the dock and houses behind it
   const perchTop = perch.clone().add(new THREE.Vector3(0, -1.15, 0));
   const gullTint = new THREE.Color();
   let filmed = false;
@@ -415,7 +415,7 @@ export function createWorld(canvas) {
     if (island) lookAt.lerp(island.clone().setY(4), 0.85 * near);
     // Then the camera settles on Home Port with its boat and dock, the gull long gone
     want.lerp(finCam, fin); lookAt.lerp(finLook, fin);
-    if (away > 0) lookAt.lerp(pos.clone().lerp(finLook, 0.35), 0.8 * S(away, 0.35, 0.9)); // tip the view up after it as it climbs
+    if (away > 0) lookAt.lerp(pos.clone().lerp(finLook, 0.12), 0.06 * S(away, 0.35, 0.9)); // only the faintest tip up after the gull as it climbs, so the boat stays in view
     const k = 1 - Math.pow(0.008, dt); // a gentle follow: the camera trails the gull and eases through each turn
     state.camPos.lerp(want, k);
     state.look.lerp(lookAt, k);
