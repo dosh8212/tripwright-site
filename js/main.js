@@ -297,7 +297,27 @@ window.addEventListener('resize', () => {
 
 const FLY_SPEED = 0.78; // film units (islands) per second, at most
 
+const WARM = [
+  ['modulepreload', 'vendor/three.module.min.js'], ['modulepreload', 'js/world.js'], ['modulepreload', 'js/glsl.js'], ['modulepreload', 'js/bird.js'],
+  ['modulepreload', 'js/islands.js'], ['modulepreload', 'js/terrain.js'], ['modulepreload', 'js/ocean.js'], ['modulepreload', 'js/post.js'],
+  ['modulepreload', 'js/film-gull.js'], ['modulepreload', 'js/scanned.js'], ['modulepreload', 'js/surface.js'], ['modulepreload', 'js/particles.js'],
+  ['modulepreload', 'js/pcss.js'], ['modulepreload', 'js/atmosphere.js'], ['modulepreload', 'js/fractal.js'],
+  ['modulepreload', 'vendor/addons/GLTFLoader.js'], ['modulepreload', 'vendor/addons/BufferGeometryUtils.js'],
+  ['preload', 'models/palm.glb', 'fetch'], ['preload', 'models/rock.glb', 'fetch'], ['preload', 'models/fern.glb', 'fetch'], ['preload', 'clips/tex-rock.jpg', 'image'],
+];
+/** Starts the scene's downloads side by side. Only runs when the 3D film will actually play. */
+function warmDownloads() {
+  WARM.forEach(([rel, href, as]) => {
+    const l = document.createElement('link');
+    l.rel = rel; l.href = href;
+    if (as) l.as = as;
+    if (as === 'fetch') l.crossOrigin = '';
+    document.head.appendChild(l);
+  });
+}
+
 async function startFilm() {
+  warmDownloads();
   root.classList.add('film');
   splitHeadings();
   makeEnroute();
@@ -337,4 +357,16 @@ async function startFilm() {
 }
 
 const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (!reduce && hasWebGL() && canvas) startFilm();
+/** Visitors who asked to save data, or are on a very slow connection, get the plain stacked page:
+    the 3D scene is about 4 MB of models and clips. */
+function lowData() {
+  const c = navigator.connection;
+  return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || '')));
+}
+/** Starts the 3D film only after the page's text and styles have painted, so the first screen
+    never waits on the models. */
+function afterFirstPaint(fn) {
+  const go = () => requestAnimationFrame(() => setTimeout(fn, 0));
+  if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
+}
+if (!reduce && !lowData() && hasWebGL() && canvas) afterFirstPaint(startFilm);
