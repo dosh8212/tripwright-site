@@ -1,0 +1,14 @@
+# TripWright
+
+> A free iPhone trip planner. Bookings from email, activities from screenshots, an on-phone trip builder (Apple Intelligence), maps and one-link sharing. No account, no cloud AI, no ad trackers. Trips and photos stay on the phone.
+
+## Pages
+
+- [Home](https://tripwright.app/): what the app does, island by island
+- [Privacy Policy](https://tripwright.app/privacy/)
+- [Terms of Service](https://tripwright.app/terms/)
+- Support: aaproducts8212+tripwright@gmail.com
+
+## Notes
+
+TripWright is coming soon to the Apple App Store for iPhone. "Build my trip" needs an iPhone or iPad with Apple Intelligence turned on (iOS or iPadOS 26 or later); everything else works the same on every supported phone. Trips and photos are saved on the phone only, and shared links never carry photos.
